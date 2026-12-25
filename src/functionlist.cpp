@@ -116,7 +116,13 @@ void FunctionList::setText(int row, const QString &text) {
     m_unclosed = after.closed();
     replaceExpression(row, after);
 
-    Step *last = !m_undo.isEmpty() && m_undo.last().row == row ? &m_undo.last() : nullptr;
+    // A jump while a row is blank must not come between it and its first text, or
+    // undo would stop at the blank row.
+    qsizetype lastIndex = m_undo.size() - 1;
+    while (lastIndex >= 0 && m_undo.at(lastIndex).kind == Step::Jump)
+        --lastIndex;
+    const bool jumped = lastIndex < m_undo.size() - 1;
+    Step *last = lastIndex >= 0 && m_undo.at(lastIndex).row == row ? &m_undo[lastIndex] : nullptr;
     // A blank row takes its first text into the step that added it even after an
     // endEdit(): that call arrives from the field the cursor just left, once the
     // new row has already been added.
@@ -124,11 +130,13 @@ void FunctionList::setText(int row, const QString &text) {
         last->function.expression = after;
         m_redo.clear();
         m_typing = true;
-    } else if (last && last->kind == Step::Edit && m_typing) {
+    } else if (last && last->kind == Step::Edit && (m_typing || (jumped && isBlank(last->after)))) {
         last->after = after;
+        m_redo.clear();
+        m_typing = true;
         // Typed back to where it began, there is nothing left to undo.
         if (last->before.text() == text) {
-            m_undo.removeLast();
+            m_undo.removeAt(lastIndex);
             m_typing = false;
         }
     } else {
@@ -159,6 +167,11 @@ void FunctionList::endEdit() {
     m_editedRow = QModelIndex();
     if (hadGhost)
         emit changed();
+}
+
+void FunctionList::recordJump(const std::function<void(bool forward)> &replay) {
+    record({Step::Jump, -1, {}, {}, {}, replay});
+    tellHistory();
 }
 
 void FunctionList::undo() {
@@ -334,6 +347,8 @@ bool FunctionList::forgetBlank(int row, Function &function) {
             if (step.row == row)
                 own.append(i);
             break;
+        case Step::Jump:
+            break;
         }
     }
     return false;
@@ -354,17 +369,30 @@ void FunctionList::apply(const Step &step, bool forward) {
     case Step::Toggle:
         toggle(step.row);
         break;
+    case Step::Jump:
+        step.replay(forward);
+        break;
     }
 }
 
 void FunctionList::finishHistoryMove(int row) {
     m_typing = false;
+    // A jump left the list alone: nothing to save, repaint or select in it.
+    if (row < 0) {
+        tellHistory();
+        return;
+    }
     m_editedRow = QModelIndex();
     finishAction();
     emit historyMoved(std::min(row, count() - 1));
 }
 
 void FunctionList::finishAction() {
+    tellHistory();
+    emit changed();
+}
+
+void FunctionList::tellHistory() {
     if (m_toldCanUndo != canUndo()) {
         m_toldCanUndo = canUndo();
         emit canUndoChanged();
@@ -373,5 +401,4 @@ void FunctionList::finishAction() {
         m_toldCanRedo = canRedo();
         emit canRedoChanged();
     }
-    emit changed();
 }

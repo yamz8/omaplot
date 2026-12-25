@@ -7,12 +7,21 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <cmath>
 
 #include "filepicker.h"
 #include "fit.h"
 #include "theme.h"
 
 namespace {
+
+// Whether two views differ by less than anyone can see. Moving away and back
+// leaves a rounding error behind, and undoing one would seem to do nothing.
+bool looksLike(const PlotView &a, const PlotView &b) {
+    const double x = (a.xMax - a.xMin) * 1e-6, y = (a.yMax - a.yMin) * 1e-6;
+    return std::abs(a.xMin - b.xMin) < x && std::abs(a.xMax - b.xMax) < x && std::abs(a.yMin - b.yMin) < y
+           && std::abs(a.yMax - b.yMax) < y;
+}
 
 // A system's or library's own words come after ours, never alone.
 QString withDetail(const QString &sentence, const QString &detail) {
@@ -251,6 +260,30 @@ void Backend::setView(const PlotView &view, Motion motion) {
     emit graphChanged();
 }
 
+// Shows a view far from this one, as one step to undo.
+void Backend::jumpTo(const PlotView &view, bool moved) {
+    struct Place {
+        PlotView view;
+        QSizeF size;
+        bool moved;
+    };
+    const PlotView shown = m_view;
+    const Place before{m_baseView, m_baseSize, m_viewMoved};
+    m_viewMoved = moved;
+    setView(view, Motion::Eased);
+    if (looksLike(shown, view))
+        return;
+    m_functions.recordJump([this, before, after = Place{m_baseView, m_baseSize, moved}](bool forward) {
+        const Place &place = forward ? after : before;
+        m_viewMoved = place.moved;
+        // The window may have another size by now, and keeps the scale if so.
+        setView(place.size == m_size ? place.view : place.view.resized(place.size, m_size), Motion::Eased);
+        // Also when the user had already moved back there, since whether the view
+        // is saved may differ.
+        markChanged();
+    });
+}
+
 void Backend::moveBy(const QPointF &pixels, Motion motion) {
     if (m_size.isEmpty())
         return;
@@ -287,15 +320,13 @@ void Backend::fitFunctions() {
     // the view as it was, and that doesn't count as the user moving it.
     if (fitted == m_view)
         return;
-    m_viewMoved = true;
-    setView(fitted, Motion::Eased);
+    jumpTo(fitted, true);
 }
 
 void Backend::resetView() {
     if (m_size.isEmpty())
         return;
-    m_viewMoved = false;
-    setView(PlotView::initial(m_size), Motion::Eased);
+    jumpTo(PlotView::initial(m_size), false);
 }
 
 // ---- Export

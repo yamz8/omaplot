@@ -5,6 +5,8 @@
 #include <QList>
 #include <QPersistentModelIndex>
 
+#include <functional>
+
 #include "expression.h"
 
 // The functions beside the graph, in order, with their undo history. The window
@@ -93,6 +95,11 @@ public:
     // The field lost the cursor, so typing in it again is a new step, and a
     // ghost goes: past the edit it would match nothing in the list.
     Q_INVOKABLE void endEdit();
+    // Something outside the list was done that undo should take back in its turn,
+    // such as a jump of the view. The one history keeps the order of everything.
+    // It is called with false to undo that and true to redo it, and must not
+    // change the list or its history.
+    void recordJump(const std::function<void(bool forward)> &replay);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
 
@@ -114,17 +121,19 @@ signals:
     // own signals.
     void changed();
     // Undo or redo touched this row, for the window to select. When the step took
-    // the row away, it is the one now in its place, or -1 in an empty list.
+    // the row away, it is the one now in its place, or -1 in an empty list. Not
+    // sent for a jump, which touches no row.
     void historyMoved(int row);
 
 private:
     struct Step {
-        enum Kind { Add, Remove, Edit, Toggle };
+        enum Kind { Add, Remove, Edit, Toggle, Jump };
         Kind kind;
-        int row;
+        int row; // -1 for a Jump.
         Function function = {}; // What Add and Remove put in or took out.
         Expression before = {}; // The two sides of an Edit.
         Expression after = {};
+        std::function<void(bool forward)> replay = {}; // What a Jump does.
     };
 
     bool has(int row) const { return row >= 0 && row < m_functions.size(); }
@@ -139,6 +148,7 @@ private:
     void apply(const Step &step, bool forward);
     void finishHistoryMove(int row);
     void finishAction();
+    void tellHistory();
 
     QList<Function> m_functions;
     int m_colorCount = 8;

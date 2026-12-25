@@ -88,7 +88,8 @@ public:
     Q_INVOKABLE void pan(qreal dx, qreal dy);
     Q_INVOKABLE void zoom(qreal factor);
     // Shows the drawn functions' heights over the x range in view. Does nothing
-    // when there are none.
+    // when there are none. This and resetView() are jumps, which functions()->undo()
+    // takes back in their turn; moving about by hand or key is not undone.
     Q_INVOKABLE void fitFunctions();
     Q_INVOKABLE void resetView();
 
@@ -128,6 +129,7 @@ private:
     void updateStyle();
     enum class Motion { Immediate, Eased };
     void setView(const PlotView &view, Motion motion);
+    void jumpTo(const PlotView &view, bool moved);
     void moveBy(const QPointF &pixels, Motion motion);
     void zoomAbout(const QPointF &anchor, qreal factor, bool horizontal, bool vertical, Motion motion);
     void writeImage(const QUrl &url);
@@ -147,6 +149,7 @@ private:
     // starts from it, so resizing back and forth adds up no error.
     PlotView m_baseView;
     QSizeF m_baseSize;
+    // Whether the view is the user's own, to save and to keep through a resize.
     bool m_viewMoved = false;
     bool m_viewSettled = false;
     QTimer m_rest;
