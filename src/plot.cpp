@@ -886,9 +886,24 @@ void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, c
     // Where the curve has left the view, the numbers wait at the edge it left by.
     point.setY(std::clamp(point.y(), 0., size.height()));
 
+    // A pixel can miss a round x by the last bits of a double, and there a zero
+    // comes out as something like 1.7e-15. A y that a step no hand could make
+    // changes by as much as its own size is such a zero. One that is truly small,
+    // as e^x is far to the left, hardly notices the step.
+    const double xPixel = (scene.view.xMax - scene.view.xMin) / size.width();
+    const double yPixel = (scene.view.yMax - scene.view.yMin) / size.height();
+    const double dust = std::max(xPixel * 1e-9, std::abs(trace.x) * 1e-15);
+    const auto isDust = [&] {
+        if (std::abs(y) >= yPixel)
+            return false;
+        for (const double beside : {curve.function(trace.x - dust), curve.function(trace.x + dust)})
+            if (std::isfinite(beside) && std::abs(beside - y) >= std::abs(y))
+                return true;
+        return false;
+    };
     const QString text = QStringLiteral("x = %1   y = %2")
-                             .arg(plotCoordinate(trace.x, (scene.view.xMax - scene.view.xMin) / size.width(), scene.locale),
-                                  plotCoordinate(y, (scene.view.yMax - scene.view.yMin) / size.height(), scene.locale));
+                             .arg(plotCoordinate(std::abs(trace.x) < dust ? 0 : trace.x, xPixel, scene.locale),
+                                  plotCoordinate(isDust() ? 0 : y, yPixel, scene.locale));
     QRectF box(0, 0, std::ceil(metrics.horizontalAdvance(text)) + 16, std::ceil(metrics.height()) + 8);
     constexpr double away = 12, margin = 6;
     // Up and to the right of the point, or on whichever side has the room.
@@ -1079,13 +1094,16 @@ QString plotTickLabel(double value, double step, const QLocale &locale) {
 QString plotCoordinate(double value, double unitsPerPixel, const QLocale &locale) {
     if (!(unitsPerPixel > 0) || !std::isfinite(value))
         return {};
-    const int place = magnitude(unitsPerPixel) - 1;
-    if (std::abs(value) < std::pow(10, place) / 2)
+    if (value == 0)
         return decimal(0, 0, locale);
-    const int size = magnitude(std::abs(value));
+    // Finer than a tenth of a pixel is only noise as the pointer moves, but a
+    // value that is small beside a pixel still has to say what it is, so it
+    // keeps three digits of its own.
+    const int place = magnitude(unitsPerPixel) - 1, size = magnitude(std::abs(value));
+    const int digits = std::max(size - place, 2);
     if (size >= 6 || size < -4)
-        return scientific(value, std::clamp(size - place, 0, 6), locale);
-    return decimal(value, std::max(0, -place), locale);
+        return scientific(value, std::min(digits, 6), locale);
+    return decimal(value, std::max(0, digits - size), locale);
 }
 
 QList<PlotLabel> plotAxisLabels(const QSizeF &size, const PlotScene &scene) {

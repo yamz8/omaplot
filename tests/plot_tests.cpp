@@ -65,6 +65,7 @@ private slots:
     void tickLabels_data();
     void tickLabels();
     void coordinatesRoundToThePixel();
+    void coordinatesAreNeverZeroUnlessTheyAre();
     void labelsNeverOverlapOrLeaveTheView();
     void zeroIsShownOnce();
     void pixelsAndValuesRoundTrip();
@@ -172,8 +173,33 @@ void PlotTests::coordinatesRoundToThePixel() {
     QCOMPARE(plotCoordinate(pi / 2, 20. / 1600, english), "1.571");
     QCOMPARE(plotCoordinate(pi / 2, 20. / 1600, danish), "1,571");
     QCOMPARE(plotCoordinate(.99999, 20. / 1600, english), "1");
-    QCOMPARE(plotCoordinate(-.00001, 20. / 1600, english), "0");
+    QCOMPARE(plotCoordinate(-4.34123456, 20. / 1600, english), "-4.341");
+    QCOMPARE(plotCoordinate(1234.5678, 20. / 1600, english), "1234.568");
     QCOMPARE(plotCoordinate(1.5e12, 1, english), QStringLiteral("1.5×10¹²"));
+    QCOMPARE(plotCoordinate(-2.34567e8, 1e8, english), QStringLiteral("-2.35×10⁸"));
+}
+
+void PlotTests::coordinatesAreNeverZeroUnlessTheyAre() {
+    QCOMPARE(plotCoordinate(0, 20. / 1600, english), "0");
+    QCOMPARE(plotCoordinate(-0., 20. / 1600, english), "0");
+    // e^-4.341 on a graph that is 25000 high.
+    const double small = std::exp(-4.341);
+    QCOMPARE(plotCoordinate(small, 40, english), "0.013");
+    QCOMPARE(plotCoordinate(.0130456, 40, english), "0.013");
+    QCOMPARE(plotCoordinate(.0137456, 40, english), "0.0137");
+    QCOMPARE(plotCoordinate(-.0137456, 40, english), "-0.0137");
+    QCOMPARE(plotCoordinate(.0137456, 40, danish), "0,0137");
+    QCOMPARE(plotCoordinate(13.7456, 400, english), "13.7");
+    // As before where the pixels are fine enough, and more where they are not.
+    QCOMPARE(plotCoordinate(.0137456, 1e-5, english), "0.013746");
+    QCOMPARE(plotCoordinate(.0137456, .01, english), "0.0137");
+    QCOMPARE(plotCoordinate(-.0000123456, 20. / 1600, english), QStringLiteral("-1.23×10⁻⁵"));
+    QCOMPARE(plotCoordinate(.0000123456, 20. / 1600, danish), QStringLiteral("1,23×10⁻⁵"));
+    QCOMPARE(plotCoordinate(1e-300, 40, english), QStringLiteral("1×10⁻³⁰⁰"));
+    for (const double value : {5e-324, 1e-20, 9.99e-5, .00099999, .5, 7.})
+        for (const double pixel : {1e-9, .01, 40., 1e9})
+            for (const double sign : {1., -1.})
+                QVERIFY(plotCoordinate(sign * value, pixel, english) != "0");
 }
 
 void PlotTests::labelsNeverOverlapOrLeaveTheView() {
