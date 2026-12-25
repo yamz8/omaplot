@@ -649,10 +649,13 @@ private slots:
             // Neither picture was on its way to another one.
             QTest::qWait(100);
             QVERIFY(gone());
-            QCOMPARE(m_window->grabWindow(), closed);
+            // The pointer stays on a button that was clicked, and when the window
+            // notices and lights the button is up to the frame, not to the help.
+            // So the pictures are compared only where a key did it.
+            if (!clicked)
+                QCOMPARE(m_window->grabWindow(), closed);
             in();
             QTest::qWait(300);
-            // A button that was clicked is lit until the pointer is found to be off it.
             if (!clicked)
                 QCOMPARE(m_window->grabWindow(), opened);
             out();
