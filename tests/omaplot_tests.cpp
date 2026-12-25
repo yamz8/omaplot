@@ -220,6 +220,46 @@ private slots:
         QCOMPARE(lines(hypr.filePath("calls")), 3);
     }
 
+    void themeKnowsWhetherAnythingMayMove() {
+        QTemporaryDir dir, hypr;
+        // As hyprctl answers a batch of questions.
+        const auto answer = [&](const QByteArray &animations) {
+            return write(hypr.filePath("response.json"),
+                         "{\"option\": \"decoration:rounding\", \"int\": 4, \"set\": true }\n\n\n" + animations + "\n");
+        };
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(answer(R"({"option": "animations:enabled", "bool": false, "set": true })"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+        Theme theme(dir.path(), nullptr, command, events.fullServerName());
+        QVERIFY(theme.animations());
+        QTRY_VERIFY(!theme.animations());
+        QCOMPARE(theme.radius(), 4);
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *hyprland = events.nextPendingConnection();
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+
+        // `omarchy toggle animations` ends in a reload, which this follows live.
+        const auto reload = [&] {
+            hyprland->write("configreloaded>>\n");
+            hyprland->flush();
+        };
+        QVERIFY(answer(R"({"option": "animations:enabled", "bool": true, "set": true })"));
+        reload();
+        QTRY_VERIFY(theme.animations());
+        // As older versions of Hyprland say it.
+        QVERIFY(answer(R"({"option": "animations:enabled", "int": 0, "set": true })"));
+        reload();
+        QTRY_VERIFY(!theme.animations());
+        // No answer is no news.
+        QVERIFY(answer("no such option"));
+        reload();
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 5);
+        QTest::qWait(100);
+        QVERIFY(!theme.animations());
+        QCOMPARE(theme.radius(), 4);
+    }
+
     void themeReachesHyprlandOnceItListens() {
         QTemporaryDir dir, hypr;
         const QString command = fakeHyprctl(hypr.path());

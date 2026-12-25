@@ -10,7 +10,7 @@
 #include <QVariantMap>
 
 // Follows the Omarchy theme live: its whole palette, whether it is light or
-// dark, and Hyprland's window rounding as radius.
+// dark, and from Hyprland its window rounding as radius and whether it animates.
 class Theme : public QObject {
     Q_OBJECT
     Q_PROPERTY(QColor accent READ accent NOTIFY changed)
@@ -20,6 +20,8 @@ class Theme : public QObject {
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
     Q_PROPERTY(bool light READ light NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
+    // Off with `omarchy toggle animations`. Nothing may move by itself then.
+    Q_PROPERTY(bool animations READ animations NOTIFY changed)
 
 public:
     // Tests pass a temp directory, a fake hyprctl, and their own event socket.
@@ -34,6 +36,7 @@ public:
     QVariantMap colors() const;
     bool light() const { return m_light; }
     int radius() const { return m_radius; }
+    bool animations() const { return m_animations; }
 
     struct Palette {
         QHash<QString, QColor> colors;
@@ -47,7 +50,8 @@ signals:
 private:
     QColor color(const QString &key) const;
     void reload();
-    void refreshRounding();
+    void askHyprland();
+    void readAnswer(const QByteArray &answer);
 
     QString m_directory;
     QHash<QString, QColor> m_colors;
@@ -56,9 +60,10 @@ private:
     QTimer m_debounce;
     QString m_hyprctl;
     int m_radius = 0;
-    bool m_roundingAgain = false;
-    QProcess m_roundingProcess;
-    QTimer m_roundingTimeout;
+    bool m_animations = true;
+    bool m_askAgain = false;
+    QProcess m_question;
+    QTimer m_questionTimeout;
     QLocalSocket m_events;
     QTimer m_reconnect;
 };

@@ -54,30 +54,27 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
 
     // Corners follow Hyprland's effective rounding, which themes and personal
     // overrides can both set, so ask hyprctl rather than reading its config.
-    // Without Hyprland the corners stay sharp, like Omarchy's default.
+    // Without Hyprland the corners stay sharp, like Omarchy's default. The same
+    // goes for animations, which `omarchy toggle animations` turns off there.
     const bool hyprland = directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE");
     m_hyprctl = !hyprctl.isEmpty() ? hyprctl : hyprland ? QStandardPaths::findExecutable("hyprctl") : QString();
-    m_roundingTimeout.setSingleShot(true);
-    m_roundingTimeout.setInterval(500);
-    connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
-    connect(&m_roundingProcess, &QProcess::errorOccurred, this, [this] { m_roundingTimeout.stop(); });
-    connect(&m_roundingProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        m_roundingTimeout.stop();
-        const auto value = QJsonDocument::fromJson(m_roundingProcess.readAllStandardOutput()).object().value("int");
-        if (code == 0 && status == QProcess::NormalExit && value.isDouble() && value.toInt(-1) >= 0
-            && value.toInt() != m_radius) {
-            m_radius = value.toInt();
-            emit changed();
-        }
-        if (m_roundingAgain) {
-            m_roundingAgain = false;
-            refreshRounding();
+    m_questionTimeout.setSingleShot(true);
+    m_questionTimeout.setInterval(500);
+    connect(&m_questionTimeout, &QTimer::timeout, &m_question, &QProcess::kill);
+    connect(&m_question, &QProcess::errorOccurred, this, [this] { m_questionTimeout.stop(); });
+    connect(&m_question, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        m_questionTimeout.stop();
+        if (code == 0 && status == QProcess::NormalExit)
+            readAnswer(m_question.readAllStandardOutput());
+        if (m_askAgain) {
+            m_askAgain = false;
+            askHyprland();
         }
     });
 
     // Hyprland announces a reload on its event socket once the new values are
-    // in effect (a theme switch, the user's own config), so ask again then
-    // rather than polling.
+    // in effect (a theme switch, the animations toggle, the user's own config), so
+    // ask again then rather than polling.
     const QString events = !hyprlandEvents.isEmpty() ? hyprlandEvents
                          : hyprland ? qEnvironmentVariable("XDG_RUNTIME_DIR") + "/hypr/"
                                           + qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE") + "/.socket2.sock"
@@ -85,12 +82,12 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     connect(&m_events, &QLocalSocket::readyRead, this, [this] {
         while (m_events.canReadLine())
             if (m_events.readLine().startsWith("configreloaded>>"))
-                refreshRounding();
+                askHyprland();
     });
     // Asked again on every connection, since a reload may have come between.
     connect(&m_events, &QLocalSocket::connected, this, [this] {
         m_reconnect.setInterval(1000);
-        refreshRounding();
+        askHyprland();
     });
     // A socket that can't be reached or drops is tried again, less often each time.
     m_reconnect.setSingleShot(true);
@@ -104,30 +101,49 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     });
     if (!events.isEmpty())
         m_events.connectToServer(events, QIODevice::ReadOnly);
-    refreshRounding();
+    askHyprland();
     reload();
 }
 
 Theme::~Theme() {
     // Nothing reconnects or asks again while the members go.
     m_events.disconnect();
-    m_roundingProcess.disconnect();
-    if (m_roundingProcess.state() != QProcess::NotRunning) {
-        m_roundingProcess.kill();
-        m_roundingProcess.waitForFinished(1000);
+    m_question.disconnect();
+    if (m_question.state() != QProcess::NotRunning) {
+        m_question.kill();
+        m_question.waitForFinished(1000);
     }
 }
 
-void Theme::refreshRounding() {
+void Theme::askHyprland() {
     if (m_hyprctl.isEmpty())
         return;
     // A query still running may have read the value from before the reload.
-    if (m_roundingProcess.state() != QProcess::NotRunning) {
-        m_roundingAgain = true;
+    if (m_question.state() != QProcess::NotRunning) {
+        m_askAgain = true;
         return;
     }
-    m_roundingProcess.start(m_hyprctl, {"-j", "getoption", "decoration:rounding"});
-    m_roundingTimeout.start();
+    m_question.start(m_hyprctl, {"-j", "--batch", "getoption decoration:rounding ; getoption animations:enabled"});
+    m_questionTimeout.start();
+}
+
+// The answers come in the order of the questions, with blank lines between. One
+// that can't be read leaves its value as it was.
+void Theme::readAnswer(const QByteArray &answer) {
+    static const QRegularExpression blankLines("\\n\\s*\\n");
+    const QStringList parts = QString::fromUtf8(answer).trimmed().split(blankLines);
+    const auto option = [&](int i) { return QJsonDocument::fromJson(parts.value(i).toUtf8()).object(); };
+
+    const int radius = option(0).value("int").toInt(-1);
+    // A yes or no, which Hyprland used to give as a number.
+    const QJsonObject enabled = option(1);
+    const bool animations = enabled.value("bool").toBool(enabled.value("int").toInt(m_animations) != 0);
+    if ((radius < 0 || radius == m_radius) && animations == m_animations)
+        return;
+    if (radius >= 0)
+        m_radius = radius;
+    m_animations = animations;
+    emit changed();
 }
 
 // Every `key = "#rrggbb"` in a colors.toml, quoted or bare, with or without a
