@@ -391,6 +391,85 @@ private slots:
         QCOMPARE(ghostAt3(list), 6.);
     }
 
+    void unclosedTextIsPreviewed() {
+        FunctionList list;
+        list.add();
+        // Letter by letter in a new function, where nothing was readable before.
+        type(list, 0, "abs(");
+        QCOMPARE(list.ghostRow(), -1);
+        list.setText(0, "abs(x");
+        QCOMPARE(list.ghostRow(), 0);
+        QCOMPARE(ghostAt3(list), 3.);
+        list.setText(0, "abs(x -");
+        QCOMPARE(list.ghostRow(), -1);
+        list.setText(0, "abs(x - 5");
+        QCOMPARE(ghostAt3(list), 2.);
+        list.setText(0, "abs(x - 5)");
+        QCOMPARE(list.ghostRow(), -1);
+        QVERIFY(list.functions().first().expression.isValid());
+
+        for (const auto &[text, value] : QList<std::pair<QString, double>>{
+                 {"y = 2 ( x + 1 ", 8.}, {"|x - 5", 2.}, {"sqrt(abs(x - 7", 2.}, {"max(1, |x - (4", 1.}}) {
+            list.setText(0, "");
+            list.setText(0, text);
+            QCOMPARE(list.ghostRow(), 0);
+            QCOMPARE(ghostAt3(list), value);
+            // Only a picture of it: the text and what is wrong with it stay.
+            QCOMPARE(read(list, 0, "text"), text);
+            QCOMPARE(read(list, 0, "valid"), false);
+            QVERIFY(read(list, 0, "error").toString().startsWith("Missing closing"));
+        }
+    }
+
+    void aPreviewWinsOverTheLastReadableText() {
+        FunctionList list;
+        list.add("x");
+        list.setText(0, "x(");
+        QCOMPARE(ghostAt3(list), 3.);
+        list.setText(0, "x(x");
+        QCOMPARE(ghostAt3(list), 9.);
+        // What was only previewed was never readable.
+        list.setText(0, "x(x +");
+        QCOMPARE(ghostAt3(list), 3.);
+        list.setText(0, "x(x + 1");
+        QCOMPARE(ghostAt3(list), 12.);
+    }
+
+    void aPreviewEndsAsAGhostDoes() {
+        FunctionList list;
+        list.add("x");
+        list.add();
+        list.setText(1, "2(x");
+        QCOMPARE(list.ghostRow(), 1);
+        list.setVisible(1, false);
+        QCOMPARE(list.ghostRow(), -1);
+        list.setVisible(1, true);
+        QCOMPARE(ghostAt3(list), 6.);
+        list.remove(0);
+        QCOMPARE(list.ghostRow(), 0);
+        QCOMPARE(ghostAt3(list), 6.);
+        QSignalSpy changed(&list, &FunctionList::changed);
+        list.endEdit();
+        QCOMPARE(list.ghostRow(), -1);
+        QCOMPARE(changed.count(), 1);
+
+        list.setText(0, "2(x + 1");
+        QCOMPARE(ghostAt3(list), 8.);
+        list.undo();
+        QCOMPARE(list.ghostRow(), -1);
+        list.redo();
+        QCOMPARE(texts(list), QStringList{"2(x + 1"});
+        QCOMPARE(list.ghostRow(), -1);
+
+        // One that was added or loaded is not being typed.
+        list.add("3(x");
+        QCOMPARE(list.ghostRow(), -1);
+        list.setText(1, "4(x");
+        QCOMPARE(list.ghostRow(), 1);
+        list.fromJson(list.toJson());
+        QCOMPARE(list.ghostRow(), -1);
+    }
+
     void aGhostEndsWithTheEdit() {
         FunctionList list;
         list.add("x");

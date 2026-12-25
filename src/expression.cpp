@@ -259,7 +259,10 @@ struct Expression::Program {
 // Every step returns false once something is wrong, with the first error kept.
 class Expression::Parser {
 public:
-    Parser(Expression &result) : m_result(result), m_text(result.m_text) {}
+    // Closing means that whatever is still open where the text ends counts as
+    // closed there.
+    Parser(Expression &result, bool closing = false)
+        : m_result(result), m_text(result.m_text), m_closing(closing) {}
 
     void run() {
         const int start = afterPrefix();
@@ -681,9 +684,10 @@ private:
                 return false;
             if (peek().kind == Kind::Comma)
                 return fail(Error::MisplacedComma, peek());
-            if (peek().kind != Kind::Bar)
+            if (peek().kind == Kind::Bar)
+                take();
+            else if (!closedByEnd())
                 return fail(Error::MissingBar, peek());
-            take();
             --m_bars;
             apply(Op::Abs);
             return true;
@@ -693,11 +697,14 @@ private:
     }
 
     bool close() {
-        if (peek().kind != Kind::Close)
+        if (peek().kind == Kind::Close)
+            take();
+        else if (!closedByEnd())
             return fail(Error::MissingParenthesis, peek());
-        take();
         return true;
     }
+
+    bool closedByEnd() const { return m_closing && peek().kind == Kind::End; }
 
     bool call(const Token &function) {
         // sin²(x) and sin^2(x) are (sin x)², as in any textbook. sin⁻¹ is asin
@@ -791,6 +798,7 @@ private:
 
     Expression &m_result;
     const QString &m_text;
+    const bool m_closing;
     QList<Token> m_tokens;
     int m_next = 0;
     std::shared_ptr<Program> m_program = std::make_shared<Program>();
@@ -807,6 +815,17 @@ Expression Expression::parse(const QString &text) {
     Expression expression;
     expression.m_text = text;
     Parser(expression).run();
+    return expression;
+}
+
+Expression Expression::closed() const {
+    Expression expression;
+    // Only at the end of the text has an error no length. With "(x|", or "|x)",
+    // something else is in the closer's place.
+    if ((m_error == Error::MissingParenthesis || m_error == Error::MissingBar) && m_errorLength == 0) {
+        expression.m_text = m_text;
+        Parser(expression, true).run();
+    }
     return expression;
 }
 

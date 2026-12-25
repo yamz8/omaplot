@@ -39,6 +39,10 @@ public:
     // Translated on every call rather than kept, so asking again after a
     // language switch gives the new language.
     QString errorText() const;
+    // This text read as if the parentheses and bars still open at its very end had
+    // been closed, as in "sin(x". Not valid when anything else is wrong with it,
+    // or when it needs no closing. Its text() is still the text as typed.
+    Expression closed() const;
 
     // The names worth showing the user; other spellings (arcsin, sgn, π) also work.
     static QStringList functionNames();

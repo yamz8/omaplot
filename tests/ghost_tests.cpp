@@ -41,6 +41,21 @@ QQuickItem *find(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+// The same picture. Painted twice, a few pixels on the edge of a steep curve can
+// come out a shade or two apart, depending on where in memory the picture is.
+bool alike(const QImage &a, const QImage &b) {
+    if (a.size() != b.size())
+        return false;
+    for (int y = 0; y < a.height(); ++y) {
+        for (int x = 0; x < a.width(); ++x) {
+            const QColor one = a.pixelColor(x, y), other = b.pixelColor(x, y);
+            if (std::max({qAbs(one.red() - other.red()), qAbs(one.green() - other.green()), qAbs(one.blue() - other.blue())}) > 4)
+                return false;
+        }
+    }
+    return true;
+}
+
 class FakeFilePicker : public FilePicker {
 public:
     void exportImage(const QUrl &) override {}
@@ -53,7 +68,7 @@ const QByteArray kLatte = "mode = \"light\"\n"
 
 } // namespace
 
-// The dimmed curve that stays while what is being typed can't be read: what the
+// The dimmed curve there is while what is being typed can't be read: what the
 // graph shows of it, and everything that must not.
 class GhostTests : public QObject {
     Q_OBJECT
@@ -204,6 +219,75 @@ private slots:
         QVERIFY(!QFile::exists(path));
     }
 
+    // A preview is a ghost like any other to all of the above.
+    void nothingElseSeesThePreview() {
+        backend({"x / 5"});
+        const int row = m_backend->addFunction();
+        const QString before = m_dir->filePath("before.svg"), during = m_dir->filePath("during.svg");
+        m_backend->exportImage();
+        emit m_picker->exportSelected(QUrl::fromLocalFile(before));
+        m_backend->functions()->setText(row, "100|x");
+        const PlotScene scene = m_backend->scene();
+        QCOMPARE(scene.curves.size(), 2);
+        QVERIFY(scene.curves.last().ghost);
+        QVERIFY(scene.curves.last().selected);
+        QCOMPARE(scene.curves.last().function(-3), 300.);
+        QCOMPARE(scene.curves.last().color, m_backend->curveColors().at(1).value<QColor>());
+        QCOMPARE(m_backend->selectedCurve(), -1);
+
+        m_backend->exportImage();
+        emit m_picker->exportSelected(QUrl::fromLocalFile(during));
+        QVERIFY(!read(during).isEmpty());
+        QCOMPARE(read(during), read(before));
+
+        m_backend->fitFunctions();
+        QVERIFY(m_backend->view().yMax < 5);
+
+        m_backend->flush();
+        const QJsonObject state = QJsonDocument::fromJson(read(m_dir->filePath("session.json"))).object();
+        QCOMPARE(state["functions"].toArray(),
+                 (QJsonArray{QJsonObject{{"text", "x / 5"}, {"color", 0}, {"visible", true}},
+                             QJsonObject{{"text", "100|x"}, {"color", 1}, {"visible", true}}}));
+        backend({});
+        QCOMPARE(m_backend->functions()->count(), 2);
+        QCOMPARE(m_backend->scene().curves.size(), 1);
+
+        const QString rendered = m_dir->filePath("a.png");
+        QProcess process;
+        process.start(OMAPLOT_BINARY, {"render", "x", "100|x", "-o", rendered});
+        QVERIFY(process.waitForFinished());
+        QVERIFY(process.exitCode() != 0);
+        QVERIFY(!QFile::exists(rendered));
+    }
+
+    // The most common thing there is to type draws itself before its last key.
+    void typingANewFunctionInTheWindow_data() { typingInTheWindow_data(); }
+    void typingANewFunctionInTheWindow() {
+        QFETCH(QByteArray, palette);
+        if (!palette.isEmpty()) {
+            QVERIFY(write(m_dir->filePath("theme/colors.toml"), palette));
+            m_theme.reset(new Theme(m_dir->path()));
+        }
+        window({"x^2 / 5 - 3"});
+        key(Qt::Key_Space);
+        type("sin(");
+        QCOMPARE(ghosts(), 0);
+        type("x");
+        QCOMPARE(text(1), QString("sin(x"));
+        QCOMPARE(ghosts(), 1);
+        const QImage dimmed = graph();
+        look("preview");
+        type(")");
+        QCOMPARE(ghosts(), 0);
+        QVERIFY(!alike(graph(), dimmed));
+        look("previewed");
+        key(Qt::Key_Backspace);
+        QVERIFY(alike(graph(), dimmed));
+        key(Qt::Key_Return);
+        QCOMPARE(ghosts(), 0);
+        QCOMPARE(m_backend->scene().curves.size(), 1);
+    }
+
     void typingInTheWindow_data() {
         QTest::addColumn<QByteArray>("palette");
         QTest::newRow("dark") << QByteArray();
@@ -224,21 +308,21 @@ private slots:
         QCOMPARE(text(2), QString("4sin(x"));
         QCOMPARE(ghosts(), 1);
         const QImage dimmed = graph();
-        QVERIFY(dimmed != whole);
+        QVERIFY(!alike(dimmed, whole));
         look("ghost");
         key(Qt::Key_ParenRight);
         QCOMPARE(ghosts(), 0);
-        QCOMPARE(graph(), whole);
+        QVERIFY(alike(graph(), whole));
 
         // Broken again, it is the same ghost again.
         key(Qt::Key_Backspace);
-        QCOMPARE(graph(), dimmed);
+        QVERIFY(alike(graph(), dimmed));
 
         // The end of the edit takes it away, and says what is wrong.
         key(Qt::Key_Return);
         QCOMPARE(ghosts(), 0);
         QCOMPARE(m_backend->scene().curves.size(), 2);
-        QVERIFY(graph() != dimmed);
+        QVERIFY(!alike(graph(), dimmed));
         look("ended");
         m_backend->functions()->undo();
         QCOMPARE(text(2), QString("4sin(x)"));
@@ -301,6 +385,10 @@ private:
     }
 
     void key(Qt::Key key) { QTest::keyClick(m_window, key); }
+    void type(const QByteArray &text) {
+        for (const char c : text)
+            QTest::keyClick(m_window, c);
+    }
     QString text(int row) const { return m_backend->functions()->functions().at(row).text(); }
     int ghosts() const {
         const QList<PlotCurve> curves = m_backend->scene().curves;

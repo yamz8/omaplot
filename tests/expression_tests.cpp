@@ -289,6 +289,83 @@ private slots:
         QCOMPARE(expression.text(), text);
     }
 
+    void closesWhatIsOpenAtTheEnd() {
+        const struct {
+            const char *text;
+            const char *closed;
+        } cases[] = {{"sin(x", "sin(x)"},
+                     {"sqrt(abs(x", "sqrt(abs(x))"},
+                     {"2(x + 1", "2(x + 1)"},
+                     {"|x", "|x|"},
+                     {"2|x - 1", "2|x - 1|"},
+                     {"y = 3 sin(x ", "y = 3 sin(x)"},
+                     {"f(x) = (x + 1)(x - 1", "f(x) = (x + 1)(x - 1)"},
+                     {"  2 ( x + 1  ", "2(x + 1)"},
+                     {"sin(|x", "sin(|x|)"},
+                     {"|sin(x", "|sin(x)|"},
+                     {"||x| - 2", "||x| - 2|"},
+                     {"max(1, |x - (2", "max(1, |x - (2)|)"},
+                     {"sin²(x", "sin²(x)"},
+                     {"√(x² + 1", "√(x² + 1)"},
+                     {"2 cos x + (sin 2x", "2 cos x + (sin 2x)"},
+                     {"e^(-x^2", "e^(-x^2)"}};
+        for (const auto &c : cases) {
+            const QString text = QString::fromUtf8(c.text);
+            const Expression typed = Expression::parse(text), closed = typed.closed();
+            QVERIFY2(typed.hasError() && !typed.isValid(), c.text);
+            QVERIFY2(closed.isValid(), c.text);
+            QCOMPARE(closed.text(), text);
+            const Expression whole = Expression::parse(QString::fromUtf8(c.closed));
+            QVERIFY(whole.isValid());
+            for (const double x : {.5, 2., 7.5})
+                QCOMPARE(closed.evaluate(x), whole.evaluate(x));
+        }
+    }
+
+    void closesNothingElse() {
+        for (const char *text : {"", "y =", "x", "sin(x)", "|x|", "sin(", "(", "|", "sin(x +", "2(x - (", "sin(x) +", "max(x",
+                                 "max(1,", "atan2(1", "sin(1, 2", "(1, 2", "|x)", "(x|", "(|x)", "x + 1)", "foo(x", "sin(2 3",
+                                 "sin x (x + 1", "f(x"}) {
+            const Expression closed = Expression::parse(QString::fromUtf8(text)).closed();
+            QVERIFY2(!closed.isValid(), text);
+            QVERIFY2(std::isnan(closed.evaluate(1)), text);
+        }
+        QVERIFY(!Expression::parse(QString(100000, '(') + "x").closed().isValid());
+    }
+
+    // What closed() finds is exactly what typing some closers would have found.
+    void closingIsTypingTheClosers() {
+        const QStringList parts{"x", "2", "sin", "max", "√", "²", "+", "-", "^", "(", "(", "(", ")", "|", "|", ",", " ", "y ="};
+        QStringList endings{""};
+        for (int i = 0; i < 15; ++i)
+            endings << endings.at(i) + ")" << endings.at(i) + "|";
+        quint32 seed = 7;
+        int closable = 0;
+        for (int i = 0; i < 40000; ++i) {
+            QString text;
+            for (int n = 0; n < 2 + i % 7; ++n) {
+                seed = seed * 1664525 + 1013904223;
+                text += parts[(seed >> 16) % parts.size()];
+            }
+            if (text.count('(') + text.count('|') > 4)
+                continue;
+            const Expression typed = Expression::parse(text), closed = typed.closed();
+            Expression whole;
+            if (typed.hasError()) {
+                for (const QString &ending : endings) {
+                    whole = Expression::parse(text + ending);
+                    if (whole.isValid())
+                        break;
+                }
+            }
+            QVERIFY2(closed.isValid() == whole.isValid(), qPrintable(text));
+            closable += closed.isValid();
+            const double a = closed.evaluate(1.5), b = whole.evaluate(1.5);
+            QVERIFY2(a == b || (std::isnan(a) && std::isnan(b)), qPrintable(text));
+        }
+        QVERIFY(closable > 500);
+    }
+
     void theErrorFollowsALanguageSwitch() {
         const Expression expression = Expression::parse("sin(1, 2)");
         QCOMPARE(expression.errorText(), QString("sin takes 1 value"));

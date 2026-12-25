@@ -26,7 +26,7 @@ void FunctionList::setColorCount(int count) {
 int FunctionList::ghostRow() const {
     const int row = m_editedRow.row();
     const bool shown = has(row) && m_functions.at(row).visible && m_functions.at(row).expression.hasError()
-                       && m_lastReadable.isValid();
+                       && ghost().isValid();
     return shown ? row : -1;
 }
 
@@ -110,6 +110,7 @@ void FunctionList::setText(int row, const QString &text) {
         m_lastReadable = {};
     else if (before.isValid())
         m_lastReadable = before;
+    m_unclosed = after.closed();
     replaceExpression(row, after);
 
     Step *last = !m_undo.isEmpty() && m_undo.last().row == row ? &m_undo.last() : nullptr;
