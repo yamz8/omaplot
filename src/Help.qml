@@ -20,6 +20,10 @@ Popup {
     width: Math.min(availableWindowWidth - 48, wide ? 860 : 520)
     height: Math.min(availableWindowHeight - 48, grid.implicitHeight + 48)
     onAboutToShow: flick.contentY = 0
+    // Material's popups fade and grow. A key opens and closes this one, so it is
+    // simply there, and simply gone.
+    enter: null
+    exit: null
 
     background: Rectangle {
         color: theme.background
@@ -122,6 +126,7 @@ Popup {
                 Heading { Layout.topMargin: 0; text: qsTr("On the graph") }
                 Entries {
                     model: [
+                        { keys: qsTr("Type"), action: qsTr("Start a function when the list is empty") },
                         { keys: "Space", action: qsTr("Add a function") },
                         { keys: "Return", action: qsTr("Edit the selected function") },
                         { keys: "Tab  Shift+Tab", action: qsTr("Select the next or previous function") },
@@ -143,6 +148,9 @@ Popup {
                 Heading { text: qsTr("With the mouse") }
                 Entries {
                     model: [
+                        { keys: qsTr("Point at a curve"), action: qsTr("Read x and y on it") },
+                        { keys: qsTr("Click a curve"), action: qsTr("Select its function") },
+                        { keys: qsTr("Click a dot"), action: qsTr("Hide or show its function") },
                         { keys: qsTr("Drag"), action: qsTr("Move the graph") },
                         { keys: qsTr("Scroll"), action: qsTr("Zoom in or out") },
                         { keys: qsTr("Shift+scroll"), action: qsTr("Zoom the x axis only") },

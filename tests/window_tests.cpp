@@ -474,6 +474,52 @@ private slots:
         QCOMPARE(spy->count(), 4);
     }
 
+    void helpAppearsAndGoesAtOnce() {
+        open({"x"});
+        const auto shown = [this] {
+            auto *page = help()->property("contentItem").value<QQuickItem *>()->parentItem();
+            return help()->property("opened").toBool() && help()->property("visible").toBool() && page->isVisible()
+                   && page->opacity() == 1 && page->scale() == 1;
+        };
+        const auto gone = [this] { return !help()->property("opened").toBool() && !help()->property("visible").toBool(); };
+        // No QTRY_ here: nothing may be left for a later turn of the event loop.
+        const auto check = [&](const std::function<void()> &in, const std::function<void()> &out, bool clicked) {
+            QVERIFY(gone());
+            const QImage before = m_window->grabWindow();
+            in();
+            QVERIFY(shown());
+            const QImage opened = m_window->grabWindow();
+            QVERIFY(opened != before);
+            out();
+            QVERIFY(gone());
+            const QImage closed = m_window->grabWindow();
+            // Neither picture was on its way to another one.
+            QTest::qWait(100);
+            QVERIFY(gone());
+            QCOMPARE(m_window->grabWindow(), closed);
+            in();
+            QTest::qWait(300);
+            // A button that was clicked is lit until the pointer is found to be off it.
+            if (!clicked)
+                QCOMPARE(m_window->grabWindow(), opened);
+            out();
+        };
+        for (const auto &[in, out] : {std::pair{Qt::Key_Question, Qt::Key_Question}, {Qt::Key_F1, Qt::Key_F1},
+                                      {Qt::Key_Question, Qt::Key_Escape}})
+            check([&, in = in] { key(in); }, [&, out = out] { key(out); }, false);
+        check([this] { click(item("helpButton")); }, [this] { key(Qt::Key_Escape); }, true);
+        // A click beside it closes it as well.
+        check([this] { click(item("helpButton")); }, [this] { QTest::mouseClick(m_window, Qt::LeftButton, {}, {5, 5}); },
+              true);
+        // From a field, the cursor is back at once.
+        key(Qt::Key_Return);
+        key(Qt::Key_F1);
+        QVERIFY(shown());
+        key(Qt::Key_F1);
+        QVERIFY(gone());
+        QVERIFY(typing());
+    }
+
     void helpOpensAndCloses() {
         open({"x"});
         for (const auto &[in, out] : {std::pair{Qt::Key_Question, Qt::Key_Question}, {Qt::Key_F1, Qt::Key_F1},
