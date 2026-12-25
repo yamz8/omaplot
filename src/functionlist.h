@@ -29,6 +29,7 @@ public:
         ErrorRole,
         ErrorPositionRole,
         ErrorLengthRole,
+        OutOfViewRole,
     };
 
     struct Function {
@@ -39,6 +40,9 @@ public:
         // index was chosen from, so take it modulo the palette's size.
         int colorIndex = 0;
         bool visible = true;
+        // Whether the graph shows none of it, though it is valid and visible. Only
+        // the graph's owner can tell, with setOutOfView(). Never saved.
+        bool outOfView = false;
 
         QString text() const { return expression.text(); }
     };
@@ -82,6 +86,9 @@ public:
     Q_INVOKABLE void remove(int row);
     Q_INVOKABLE void setText(int row, const QString &text);
     Q_INVOKABLE void setVisible(int row, bool visible);
+
+    // Nothing to undo, save or repaint, so changed() stays silent.
+    void setOutOfView(int row, bool outOfView);
 
     // The field lost the cursor, so typing in it again is a new step, and a
     // ghost goes: past the edit it would match nothing in the list.

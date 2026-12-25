@@ -72,6 +72,14 @@ public:
     // Until this is called the first view follows the size, because a tiling
     // window gets its real size only after it has opened.
     Q_INVOKABLE void settleView();
+    // Tells the list which functions the graph shows nothing of. That follows each
+    // curve across the graph as drawing it does, too much for every frame, so it
+    // waits until the view has been still for a moment, longer than an eased key
+    // takes to arrive. Tests call it themselves instead of waiting.
+    static constexpr int kRestDelay = 200;
+    void comeToRest();
+    // How many curves have been looked for so far, for tests to see what it costs.
+    int lookups() const { return m_lookups; }
     // For the hand on the graph, by mouse, wheel or touchpad. The picture stays
     // glued to it, so these show at once.
     Q_INVOKABLE void drag(qreal dx, qreal dy);
@@ -114,6 +122,7 @@ private:
         QString detail;
     };
 
+    bool isInView(const Expression &expression);
     void load();
     void markChanged();
     void updateStyle();
@@ -140,6 +149,8 @@ private:
     QSizeF m_baseSize;
     bool m_viewMoved = false;
     bool m_viewSettled = false;
+    QTimer m_rest;
+    int m_lookups = 0;
 
     // The graph as it was when Export was asked for. The dialog may tile beside
     // the window and resize it, which must not change what is saved.

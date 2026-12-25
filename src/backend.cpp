@@ -19,6 +19,24 @@ QString withDetail(const QString &sentence, const QString &detail) {
     return detail.isEmpty() ? sentence : sentence + ": " + detail;
 }
 
+// While typing, a text is often out of view on its way to one that isn't, as 50
+// is before 50x. The same pause as an error gets.
+constexpr int kTypingRest = 600;
+
+// Whether any of the line from a to b is inside the box.
+bool crosses(const QPointF &a, const QPointF &b, const QRectF &box) {
+    double from = 0, to = 1;
+    const auto clip = [&](double start, double along, double low, double high) {
+        if (along == 0)
+            return start >= low && start <= high;
+        const double one = (low - start) / along, other = (high - start) / along;
+        from = std::max(from, std::min(one, other));
+        to = std::min(to, std::max(one, other));
+        return from <= to;
+    };
+    return clip(a.x(), b.x() - a.x(), box.left(), box.right()) && clip(a.y(), b.y() - a.y(), box.top(), box.bottom());
+}
+
 } // namespace
 
 Backend::Backend(Theme *theme, FilePicker *picker, const QString &sessionPath, QObject *parent)
@@ -30,6 +48,12 @@ Backend::Backend(Theme *theme, FilePicker *picker, const QString &sessionPath, Q
     load();
 
     connect(&m_functions, &FunctionList::changed, this, [this] {
+        // A curve just typed into view must not be denied for even a moment. That
+        // one is not in view is only said after a pause.
+        for (int row = 0; row < m_functions.count(); ++row)
+            if (m_functions.functions().at(row).outOfView && isInView(m_functions.functions().at(row).expression))
+                m_functions.setOutOfView(row, false);
+        m_rest.start(kTypingRest);
         markChanged();
         emit graphChanged();
     });
@@ -42,6 +66,9 @@ Backend::Backend(Theme *theme, FilePicker *picker, const QString &sessionPath, Q
     m_noticeTimeout.setSingleShot(true);
     m_noticeTimeout.setInterval(5000);
     connect(&m_noticeTimeout, &QTimer::timeout, this, [this] { show({}); });
+
+    m_rest.setSingleShot(true);
+    connect(&m_rest, &QTimer::timeout, this, &Backend::comeToRest);
 
     m_saveDelay.setSingleShot(true);
     m_saveDelay.setInterval(400);
@@ -178,17 +205,47 @@ void Backend::setGraphSize(const QSizeF &size) {
         m_view = m_baseView = PlotView::initial(size);
         m_baseSize = size;
     }
+    m_rest.start(kRestDelay);
     emit viewChanged(false);
     emit graphChanged();
 }
 
-void Backend::settleView() { m_viewSettled = true; }
+void Backend::settleView() {
+    m_viewSettled = true;
+    // Before the window shows its content, so that no row grows as it appears.
+    comeToRest();
+}
+
+void Backend::comeToRest() {
+    m_rest.stop();
+    // The size a window has until then is not its own.
+    if (!m_viewSettled || m_size.isEmpty())
+        return;
+    for (int row = 0; row < m_functions.count(); ++row) {
+        const auto &function = m_functions.functions().at(row);
+        m_functions.setOutOfView(row, function.visible && function.expression.isValid() && !isInView(function.expression));
+    }
+}
+
+// Asks for the very lines the graph draws, so the two can't disagree about a
+// sliver at the edge or what is left of a curve between its poles.
+bool Backend::isInView(const Expression &expression) {
+    ++m_lookups;
+    // Half the width of a curve reaches in from just outside.
+    const QRectF box = QRectF({}, m_size).adjusted(-1, -1, 1, 1);
+    for (const QPolygonF &line : sampleCurve([&](double x) { return expression.evaluate(x); }, m_view, m_size))
+        for (int i = 1; i < line.size(); ++i)
+            if (crosses(line.at(i - 1), line.at(i), box))
+                return true;
+    return false;
+}
 
 void Backend::setView(const PlotView &view, Motion motion) {
     if (view == m_view)
         return;
     m_view = m_baseView = view;
     m_baseSize = m_size;
+    m_rest.start(kRestDelay);
     markChanged();
     emit viewChanged(motion == Motion::Eased && m_theme->animations());
     emit graphChanged();

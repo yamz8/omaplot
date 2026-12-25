@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// One function in the list: its color, what was typed, and what's wrong with it.
+// One function in the list: its color, what was typed, and what's wrong with it
+// or why there is nothing to see of it.
 Item {
     id: row
 
@@ -231,6 +232,22 @@ Item {
             wrapMode: Text.Wrap
             font.pixelSize: 13
             color: theme.colors.red
+        }
+        // Never with an error, since what can't be read is not looked for. In the
+        // color of a hint: there is nothing wrong with the function.
+        Label {
+            objectName: "outOfView"
+            Layout.fillWidth: true
+            Layout.leftMargin: 42
+            Layout.rightMargin: 8
+            Layout.topMargin: 2
+            Layout.bottomMargin: 4
+            visible: row.model.outOfView
+            text: qsTr("Nothing in view")
+            horizontalAlignment: Text.AlignLeft
+            wrapMode: Text.Wrap
+            font.pixelSize: 13
+            color: Qt.alpha(theme.foreground, 0.7)
         }
     }
 }

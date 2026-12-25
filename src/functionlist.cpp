@@ -55,6 +55,8 @@ QVariant FunctionList::data(const QModelIndex &index, int role) const {
         return function.expression.errorPosition();
     case ErrorLengthRole:
         return function.expression.errorLength();
+    case OutOfViewRole:
+        return function.outOfView;
     }
     return {};
 }
@@ -69,6 +71,7 @@ QHash<int, QByteArray> FunctionList::roleNames() const {
         {ErrorRole, "error"},
         {ErrorPositionRole, "errorPosition"},
         {ErrorLengthRole, "errorLength"},
+        {OutOfViewRole, "outOfView"},
     };
 }
 
@@ -141,6 +144,13 @@ void FunctionList::setVisible(int row, bool visible) {
     toggle(row);
     record({Step::Toggle, row});
     finishAction();
+}
+
+void FunctionList::setOutOfView(int row, bool outOfView) {
+    if (!has(row) || m_functions.at(row).outOfView == outOfView)
+        return;
+    m_functions[row].outOfView = outOfView;
+    emit dataChanged(index(row), index(row), {OutOfViewRole});
 }
 
 void FunctionList::endEdit() {
@@ -231,6 +241,8 @@ int FunctionList::nextColor(const QList<Function> &functions) const {
 void FunctionList::insertFunction(int row, const Function &function) {
     beginInsertRows({}, row, row);
     m_functions.insert(row, function);
+    // One that undo brings back was looked for in another view.
+    m_functions[row].outOfView = false;
     endInsertRows();
     emit countChanged();
 }
@@ -244,11 +256,15 @@ void FunctionList::takeFunction(int row) {
 
 void FunctionList::replaceExpression(int row, const Expression &expression) {
     m_functions[row].expression = expression;
+    // Kept from one readable text to the next, or the line that says so would
+    // come and go with every letter. Its owner looks again right away.
+    m_functions[row].outOfView &= expression.isValid();
     emit dataChanged(index(row), index(row),
-                     {TextRole, ValidRole, EmptyRole, ErrorRole, ErrorPositionRole, ErrorLengthRole});
+                     {TextRole, ValidRole, EmptyRole, ErrorRole, ErrorPositionRole, ErrorLengthRole, OutOfViewRole});
 }
 
 void FunctionList::toggle(int row) {
+    setOutOfView(row, false);
     m_functions[row].visible = !m_functions.at(row).visible;
     emit dataChanged(index(row), index(row), {VisibleRole});
 }

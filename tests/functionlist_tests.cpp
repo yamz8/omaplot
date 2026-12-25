@@ -50,7 +50,7 @@ private slots:
         FunctionList list;
         const QList<QByteArray> names = list.roleNames().values();
         QCOMPARE(QSet<QByteArray>(names.begin(), names.end()),
-                 (QSet<QByteArray>{"text", "colorIndex", "visible", "valid", "empty", "error", "errorPosition", "errorLength"}));
+                 (QSet<QByteArray>{"text", "colorIndex", "visible", "valid", "empty", "error", "errorPosition", "errorLength", "outOfView"}));
         list.add("x^2");
         list.add("2 + $");
         list.add();
@@ -552,6 +552,43 @@ private slots:
         QCOMPARE(texts(list), QStringList{"x +"});
         QCOMPARE(list.ghostRow(), -1);
         QCOMPARE(undoSteps(list), 2);
+    }
+
+    void outOfViewIsForReadableVisibleFunctions() {
+        FunctionList list;
+        list.add("x + 50");
+        list.add("x");
+        const QJsonArray saved = list.toJson();
+        QSignalSpy changed(&list, &FunctionList::changed), data(&list, &QAbstractItemModel::dataChanged);
+        list.setOutOfView(0, true);
+        list.setOutOfView(0, true);
+        list.setOutOfView(7, true);
+        QCOMPARE(data.count(), 1);
+        QCOMPARE(read(list, 0, "outOfView"), true);
+        QCOMPARE(read(list, 1, "outOfView"), false);
+        // Nothing to save, undo, or repaint.
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(list.toJson(), saved);
+
+        // It stays through typing, until the text can't be read.
+        list.setText(0, "x + 500");
+        QCOMPARE(read(list, 0, "outOfView"), true);
+        list.setText(0, "x + ");
+        QCOMPARE(read(list, 0, "outOfView"), false);
+        list.setText(0, "x + 5");
+        QCOMPARE(read(list, 0, "outOfView"), false);
+
+        list.setOutOfView(0, true);
+        list.setVisible(0, false);
+        QCOMPARE(read(list, 0, "outOfView"), false);
+        list.setVisible(0, true);
+        QCOMPARE(read(list, 0, "outOfView"), false);
+
+        list.setOutOfView(0, true);
+        list.remove(0);
+        list.undo();
+        QCOMPARE(read(list, 0, "outOfView"), false);
+        QCOMPARE(read(list, 0, "text"), "x + 5");
     }
 
     void retranslateRefreshesErrors() {
