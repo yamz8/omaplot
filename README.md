@@ -45,18 +45,19 @@ A few things to watch for:
 - `x^(1/3)` has no values below zero. Use `cbrt(x)`.
 - Decimals take a period.
 
-When an expression can't be read, Omaplot says what is wrong with it.
+When an expression can't be read, Omaplot says what is wrong with it. When none of a function's curve is in the part of the graph you are looking at, its row says *Nothing in view*.
 
 ## Shortcuts
 
-With an empty list, just type: the first character starts a function. Or pick one of the examples with Tab and Return. After that, Space adds a function and puts the cursor in it. Return finishes it and gives the keys back to the graph.
+Just type: the first character starts a function. On an empty list you can also pick one of the examples with Tab and Return. Space adds a blank function, and Return finishes it and gives the keys back to the graph.
 
-While what you are typing can't be read yet, the last curve stays on the graph, dimmed, until it can or you leave the field.
+The curve follows what you type, and appears, dimmed, even before the closing parenthesis. While what you are typing can't be read at all, the last curve stays on the graph, dimmed, until it can or you leave the field.
 
-On an empty list, letters and digits start a function, so `E`, `F`, `H`, `0`, `+` and `−` wait until there is one. `Q`, `?`, Space, the arrows, Ctrl+E and Home always work.
+Once there is a function, `F`, `H`, `0`, `+`, `−` and `=` are commands, so press Space first for a function that begins with one of them, such as `floor(x)` or `-x`. On an empty list they start a function too. `Q` always quits.
 
 | Where | Key | Action |
 | --- | --- | --- |
+| Graph | Type | Start a function |
 | Graph | Space | Add a function |
 | Graph | Return | Edit the selected function |
 | Graph | Tab / Shift+Tab | Select the next / previous function |
@@ -66,7 +67,6 @@ On an empty list, letters and digits start a function, so `E`, `F`, `H`, `0`, `+
 | Graph | + / − | Zoom in / out |
 | Graph | 0, Home | Reset the view |
 | Graph | F | Fit the y axis to the functions |
-| Graph | E | Export image |
 | Graph | Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y | Undo / redo |
 | Graph | Esc | Close help or a message |
 | Graph | ? | Show or hide the shortcuts |
@@ -77,9 +77,13 @@ On an empty list, letters and digits start a function, so `E`, `F`, `H`, `0`, `+
 | Anywhere | Ctrl+E | Export image |
 | Anywhere | Ctrl+Q | Quit |
 
+Undo takes back the last thing you did, whether that was a change to your functions or a jump of the view with `F`, `0` or Home. Moving and zooming the graph yourself is not undone.
+
+`F` fits the y axis so that as many of the functions as possible can be read. One that dwarfs the others, like `e^x` beside `sin(x)`, runs off the edge instead of flattening them.
+
 With the mouse:
 
-- **Point at a curve** to read x and y on it. Anywhere else on the graph, you read the selected function.
+- **Point at a curve** to read x and y on it. The numbers are in a corner of the graph, beside the function's color. Anywhere else on the graph, you read the selected function.
 - **Click a curve** to select its function.
 - **Drag** the graph to move it.
 - **Scroll** to zoom about the pointer. Shift+scroll zooms only the x axis, Ctrl+scroll only the y axis. Pinching on a touchpad zooms too.
