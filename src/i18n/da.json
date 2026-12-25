@@ -1,7 +1,15 @@
 {
   "%Ln presses": { "one": "%Ln tryk", "other": "%Ln tryk" },
+  "A file with that name already exists. Type the full name, ending in .png or .svg, to replace it.": "Der findes allerede en fil med det navn. Skriv hele navnet, med .png eller .svg til sidst, for at erstatte den.",
+  "Could not listen for the portal file picker response.": "Kunne ikke lytte efter svaret fra portalens filvælger.",
   "Count": "Tæl",
   "Count one more": "Tæl en mere",
+  "Export": "Eksportér",
+  "Export image": "Eksportér billede",
+  "PNG image": "PNG-billede",
   "Quit": "Afslut",
-  "Show or hide the shortcuts": "Vis eller skjul genvejene"
+  "SVG image": "SVG-billede",
+  "Show or hide the shortcuts": "Vis eller skjul genvejene",
+  "The XDG desktop portal file chooser is not available.": "XDG-skrivebordsportalens filvælger er ikke tilgængelig.",
+  "The portal file picker failed: %1": "Portalens filvælger fejlede: %1"
 }

@@ -1,7 +1,15 @@
 {
   "%Ln presses": { "one": "%Ln press", "other": "%Ln presses" },
+  "A file with that name already exists. Type the full name, ending in .png or .svg, to replace it.": "A file with that name already exists. Type the full name, ending in .png or .svg, to replace it.",
+  "Could not listen for the portal file picker response.": "Could not listen for the portal file picker response.",
   "Count": "Count",
   "Count one more": "Count one more",
+  "Export": "Export",
+  "Export image": "Export image",
+  "PNG image": "PNG image",
   "Quit": "Quit",
-  "Show or hide the shortcuts": "Show or hide the shortcuts"
+  "SVG image": "SVG image",
+  "Show or hide the shortcuts": "Show or hide the shortcuts",
+  "The XDG desktop portal file chooser is not available.": "The XDG desktop portal file chooser is not available.",
+  "The portal file picker failed: %1": "The portal file picker failed: %1"
 }
