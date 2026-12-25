@@ -97,9 +97,10 @@ private slots:
         QCOMPARE(count(), 0);
 
         // And with the mouse.
-        click(item("addButton"));
+        click(item("invitationTitle"));
         QVERIFY(typing());
         QCOMPARE(count(), 1);
+        QCOMPARE(text(0), QString());
         QVERIFY(!item("invitation")->isVisible());
         look("typing-blank");
         type("x");
@@ -107,6 +108,40 @@ private slots:
         QCOMPARE(count(), 0);
         QVERIFY(!typing());
         QVERIFY(item("invitation")->isVisible());
+    }
+
+    void theFirstFunctionTakesTheInvitationsPlace() {
+        open();
+        const auto middle = [this](const QString &name) { return item(name)->mapToScene({0, item(name)->height() / 2}).y(); };
+        // One way in is said at a time, and nothing is there that would move.
+        QVERIFY(!item("addButton")->isVisible());
+        const double invited = middle("invitationTitle");
+        look("first");
+        click(items("example").at(1));
+        QVERIFY(!item("invitation")->isVisible());
+        QVERIFY(item("addButton")->isVisible());
+        QVERIFY2(qAbs(middle("expression") - invited) <= 2, qPrintable(QString("%1 %2").arg(middle("expression")).arg(invited)));
+        QVERIFY(middle("addButton") > middle("expression"));
+        look("second");
+        const double button = middle("addButton");
+        // From then on only another function moves it.
+        key(Qt::Key_Return);
+        QCOMPARE(middle("addButton"), button);
+        key(Qt::Key_Return);
+        click(item("addButton"));
+        QVERIFY(typing());
+        QCOMPARE(count(), 2);
+        QTRY_VERIFY(middle("addButton") > button);
+        key(Qt::Key_Escape);
+        QTRY_COMPARE(count(), 1);
+        key(Qt::Key_Delete);
+        QVERIFY(!item("addButton")->isVisible());
+        QCOMPARE(middle("invitationTitle"), invited);
+        m_window->resize(640, 460);
+        QTRY_COMPARE(m_window->height(), 460);
+        const auto examples = items("example");
+        QVERIFY(examples.last()->mapToScene({0, examples.last()->height()}).y() < item("hint")->mapToScene({}).y());
+        look("first-small");
     }
 
     void examplesByMouse() {

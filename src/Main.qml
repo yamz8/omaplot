@@ -215,6 +215,9 @@ ApplicationWindow {
                             footer: Item {
                                 width: ListView.view.width
                                 height: addButton.height + 4
+                                // An empty list invites in its place. The button
+                                // would only have to move for the first function.
+                                visible: !win.empty
 
                                 QuietButton {
                                     id: addButton
@@ -231,14 +234,14 @@ ApplicationWindow {
                         Invitation {
                             id: invitation
                             objectName: "invitation"
-                            // Below the button that adds a function, where the
-                            // functions will be.
+                            // Its first line is where the first function will be.
                             anchors.top: list.top
-                            anchors.topMargin: 60
+                            anchors.topMargin: 10
                             anchors.left: list.left
                             anchors.right: list.right
                             visible: win.empty
                             onPicked: text => win.addExample(text)
+                            onBegun: win.add()
                         }
                     }
 

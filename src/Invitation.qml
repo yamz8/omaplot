@@ -8,6 +8,8 @@ ColumnLayout {
     id: invitation
 
     signal picked(string text)
+    // The first line was clicked, where the field is about to be.
+    signal begun
 
     // Each fills the first view, and shows another part of what can be typed.
     readonly property list<string> examples: ["4 sin(x) / x", "x^2 / 4 - 6", "sqrt(49 - x^2)", "|x| / 2 + sin(x)"]
@@ -22,7 +24,7 @@ ColumnLayout {
 
     spacing: 0
 
-    // In line with the captions of the buttons above and below.
+    // In line with the captions of the buttons below.
     Label {
         objectName: "invitationTitle"
         Layout.fillWidth: true
@@ -32,6 +34,12 @@ ColumnLayout {
         wrapMode: Text.Wrap
         text: qsTr("Type a function to graph it")
         font.pixelSize: 16
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.IBeamCursor
+            onClicked: invitation.begun()
+        }
     }
     Label {
         Layout.fillWidth: true
