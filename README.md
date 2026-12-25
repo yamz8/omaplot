@@ -49,7 +49,11 @@ When an expression can't be read, Omaplot says what is wrong with it.
 
 ## Shortcuts
 
-Space adds a function and puts the cursor in it. Return finishes it and gives the keys back to the graph.
+With an empty list, just type: the first character starts a function. Or pick one of the examples with Tab and Return. After that, Space adds a function and puts the cursor in it. Return finishes it and gives the keys back to the graph.
+
+While what you are typing can't be read yet, the last curve stays on the graph, dimmed, until it can or you leave the field.
+
+On an empty list, letters and digits start a function, so `E`, `F`, `H`, `0`, `+` and `−` wait until there is one. `Q`, `?`, Space, the arrows, Ctrl+E and Home always work.
 
 | Where | Key | Action |
 | --- | --- | --- |
@@ -75,7 +79,8 @@ Space adds a function and puts the cursor in it. Return finishes it and gives th
 
 With the mouse:
 
-- **Point at the graph** to read x and y on the selected function.
+- **Point at a curve** to read x and y on it. Anywhere else on the graph, you read the selected function.
+- **Click a curve** to select its function.
 - **Drag** the graph to move it.
 - **Scroll** to zoom about the pointer. Shift+scroll zooms only the x axis, Ctrl+scroll only the y axis. Pinching on a touchpad zooms too.
 - **Scroll sideways** to move the graph left and right.
