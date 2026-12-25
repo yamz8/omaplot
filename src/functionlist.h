@@ -1,0 +1,135 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QJsonArray>
+#include <QList>
+
+#include "expression.h"
+
+// The functions beside the graph, in order, with their undo history. The window
+// edits them through the invokables below and the graph reads functions().
+//
+// In a delegate, read the roles as model.text and model.visible: an Item has
+// properties of those names itself, and the bare names mean the item's.
+class FunctionList : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(int colorCount READ colorCount WRITE setColorCount NOTIFY colorCountChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY canUndoChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY canRedoChanged)
+
+public:
+    enum Role {
+        TextRole = Qt::UserRole + 1,
+        ColorIndexRole,
+        VisibleRole,
+        ValidRole,
+        EmptyRole,
+        ErrorRole,
+        ErrorPositionRole,
+        ErrorLengthRole,
+    };
+
+    struct Function {
+        // Carries the text as typed, so the two can't disagree.
+        Expression expression;
+        // Which of the theme's curve colors, not the color itself, so a theme
+        // switch recolors every curve. A palette can be smaller than the one the
+        // index was chosen from, so take it modulo the palette's size.
+        int colorIndex = 0;
+        bool visible = true;
+
+        QString text() const { return expression.text(); }
+    };
+
+    static constexpr int kHistoryLimit = 200;
+    static constexpr int kMaxLoaded = 1000;
+
+    explicit FunctionList(QObject *parent = nullptr);
+
+    // For the painter. Valid until the list next changes; a copy is cheap and
+    // safe to hand to another thread.
+    const QList<Function> &functions() const { return m_functions; }
+
+    int count() const { return int(m_functions.size()); }
+    int colorCount() const { return m_colorCount; }
+    void setColorCount(int count);
+    bool canUndo() const { return !m_undo.isEmpty(); }
+    bool canRedo() const { return !m_redo.isEmpty(); }
+
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    // Each is one undo step, and a row that doesn't exist is ignored. There are
+    // three exceptions, all so that undo never stops at a blank row, which the
+    // window would then clear away and lose the redo side:
+    // - Typing in one row is one step until endEdit() or another action, and
+    //   typing in a row just added blank is part of adding it.
+    // - Removing a row that was added and never kept any text forgets both.
+    // - Removing a row that was cleared undoes to the text it had before.
+    Q_INVOKABLE int add(const QString &text = {});
+    Q_INVOKABLE void remove(int row);
+    Q_INVOKABLE void setText(int row, const QString &text);
+    Q_INVOKABLE void setVisible(int row, bool visible);
+
+    // The field lost the cursor, so typing in it again is a new step.
+    Q_INVOKABLE void endEdit();
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
+
+    // Error messages are translated when they are read, so views have to be told
+    // to read them again after a language switch.
+    Q_INVOKABLE void retranslate();
+
+    QJsonArray toJson() const;
+    // Replaces the list and forgets the history. Set colorCount first: a color
+    // outside the palette is replaced. Anything unreadable is skipped.
+    void fromJson(const QJsonArray &functions);
+
+signals:
+    void countChanged();
+    void colorCountChanged();
+    void canUndoChanged();
+    void canRedoChanged();
+    // Something to save or repaint changed. Once per action, after the model's
+    // own signals.
+    void changed();
+    // Undo or redo touched this row, for the window to select. When the step took
+    // the row away, it is the one now in its place, or -1 in an empty list.
+    void historyMoved(int row);
+
+private:
+    struct Step {
+        enum Kind { Add, Remove, Edit, Toggle };
+        Kind kind;
+        int row;
+        Function function = {}; // What Add and Remove put in or took out.
+        Expression before = {}; // The two sides of an Edit.
+        Expression after = {};
+    };
+
+    bool has(int row) const { return row >= 0 && row < m_functions.size(); }
+    int nextColor(const QList<Function> &functions) const;
+    void insertFunction(int row, const Function &function);
+    void takeFunction(int row);
+    void replaceExpression(int row, const Expression &expression);
+    void toggle(int row);
+
+    void record(const Step &step);
+    bool forgetBlank(int row, Function &function);
+    void apply(const Step &step, bool forward);
+    void finishHistoryMove(int row);
+    void finishAction();
+
+    QList<Function> m_functions;
+    int m_colorCount = 8;
+
+    QList<Step> m_undo;
+    QList<Step> m_redo;
+    // Whether the next setText on the last step's row continues that step.
+    bool m_typing = false;
+    // What the views were last told, to signal only real changes.
+    bool m_toldCanUndo = false;
+    bool m_toldCanRedo = false;
+};
