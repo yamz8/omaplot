@@ -7,6 +7,7 @@
 #include <QPaintEngine>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPainterPathStroker>
 #include <QSaveFile>
 #include <QSvgGenerator>
 #include <algorithm>
@@ -100,6 +101,9 @@ struct Sample {
     double pixel; // the same, in pixels
     double y;     // in pixels, NaN where undefined, and kept near the view
     double value; // in graph units, as the function gave it
+    // How many halvings showed that the curve doesn't jump between the sample
+    // before this one and this, or 0 where that isn't known.
+    int settled = 0;
     bool defined() const { return !std::isnan(y); }
 };
 
@@ -267,8 +271,9 @@ private:
 
     // Halves toward the steepest part between two defined samples. A continuous
     // curve flattens out as the steps shrink, however steep; a jump stays as
-    // tall as it is. Stops at an undefined point, and returns it.
-    std::optional<Sample> narrow(Sample &left, Sample &right, int steps) const {
+    // tall as it is. Stops at an undefined point, and returns it. Leaves in steps
+    // how many it had to spare.
+    std::optional<Sample> narrow(Sample &left, Sample &right, int &steps) const {
         for (; steps > 0 && std::abs(left.y - right.y) > 1; --steps) {
             const double x = left.x + (right.x - left.x) / 2;
             if (x <= left.x || x >= right.x)
@@ -283,10 +288,14 @@ private:
 
     // Notes how far the curve gets on both sides of the jump, which the samples
     // around it fall short of.
-    bool jumpsBetween(Sample left, Sample right, Column &column) {
+    bool jumpsBetween(Sample left, Sample right, Column &column, int &settled) {
         if (!left.defined() || !right.defined() || std::abs(left.y - right.y) <= 1.5)
             return false;
-        const bool jumps = narrow(left, right, m_jumps < 100 ? 40 : 24) || std::abs(left.y - right.y) > 1;
+        const int most = m_jumps < 100 ? 40 : 24;
+        int steps = most;
+        const bool jumps = narrow(left, right, steps) || std::abs(left.y - right.y) > 1;
+        if (!jumps)
+            settled = most - steps;
         if (jumps) {
             ++m_jumps;
             column.jumping = true;
@@ -299,18 +308,20 @@ private:
     // Whether a column that turns more than once does so only by jumping, so
     // that the few branches in it can be drawn as the lines they are. The curve
     // rises to a pole, drops, and rises again, without ever turning back.
-    bool isFewBranches(const std::vector<Sample> &samples, Column &column) {
+    bool isFewBranches(std::vector<Sample> &samples, Column &column) {
         int jumps = 0, turns = 0;
         bool turning = false;
         double direction = 0;
         for (int i = 1; i < int(samples.size()); ++i) {
-            const Sample &from = samples[i - 1], &to = samples[i];
+            const Sample &from = samples[i - 1];
+            Sample &to = samples[i];
+            to.settled = 0; // it may have had another before it
             const double change = to.y - from.y;
             // An oscillation is known for one after a few samples. From there
             // on only a jump tall enough to show, sin(1000x) + 1/x at 0, matters.
             if (turning && !(std::abs(change) > m_size.height() / 4))
                 continue;
-            if (jumpsBetween(from, to, column)) {
+            if (jumpsBetween(from, to, column, to.settled)) {
                 // With more than this the samples no longer tell the branches apart.
                 if (++jumps > 2)
                     return false;
@@ -572,9 +583,12 @@ private:
         }
         if (m_line.isEmpty())
             add(from);
-        if (std::abs(from.y - to.y) > 1.5) {
+        // Examining the column has mostly settled it already, and looking again
+        // for every sample would take longer than all the rest.
+        int steps = effort(40, 14);
+        if (std::abs(from.y - to.y) > 1.5 && !(to.settled && to.settled <= steps)) {
             Sample left = from, right = to;
-            if (const auto hole = narrow(left, right, effort(40, 14))) {
+            if (const auto hole = narrow(left, right, steps)) {
                 connect(left, *hole);
                 connect(*hole, right);
                 add(to);
@@ -803,6 +817,293 @@ void paintText(QPainter &painter, const QRectF &rect, const QString &text, const
     painter.drawText(QPointF(rect.left(), rect.top() + metrics.ascent()), text);
 }
 
+// Strokes many lines of one color in time that grows with the pixels they cover.
+// QPainter's own antialiased fill grows with the square of a slanted shape's
+// height, which a branch of tan(x) crossing the view feels and hundreds of them
+// turn into a stall. The outlines and the rounding are QPainter's, so that a
+// curve looks no different when it changes from one to the other.
+class SteepStroker {
+public:
+    // The area is in device pixels, and nothing outside it is drawn.
+    SteepStroker(const QPen &pen, const QTransform &toDevice, const QRect &area)
+        : m_stroker(pen), m_width(pen.widthF()), m_toDevice(toDevice), m_area(area), m_mask(area.size(), QImage::Format_Alpha8) {
+        m_mask.fill(0);
+        m_pixels = m_mask.bits();
+    }
+
+    bool isValid() const { return !m_mask.isNull(); }
+
+    void stroke(const QPointF *points, int count) {
+        QPainterPath path(points[0]);
+        for (int i = 1; i < count; ++i)
+            path.lineTo(points[i]);
+        const QPainterPath outline = m_toDevice.map(m_stroker.createStroke(path));
+        const QRect reach = outline.controlPointRect().toAlignedRect().adjusted(-1, -1, 1, 1) & m_area;
+        if (reach.isEmpty())
+            return;
+        m_reach = reach.translated(-m_area.topLeft());
+        // One more than the pixels, where the last one's remainder goes.
+        m_stride = m_reach.width() + 1;
+        m_cells.resize(std::max(m_cells.size(), std::size_t(m_stride) * m_reach.height()));
+        m_rows.resize(std::max(m_rows.size(), std::size_t(m_reach.height())));
+
+        m_done.clear();
+        for (int i = 1; i < count; ++i)
+            fillAlone(points, count, i);
+        std::sort(m_done.begin(), m_done.end());
+        fillRest(outline);
+        for (int y = 0; y < m_reach.height(); ++y)
+            blend(y);
+    }
+
+    void paint(QPainter &painter, const QColor &color) const {
+        std::array<QRgb, 256> shades;
+        for (int alpha = 0; alpha < 256; ++alpha)
+            shades[alpha] = qPremultiply(qRgba(color.red(), color.green(), color.blue(), alpha * color.alpha() / 255));
+        painter.save();
+        // Whole device pixels, whatever the display scale is.
+        painter.setWorldTransform(painter.deviceTransform().inverted() * painter.worldTransform());
+        // A strip at a time, which needs little memory beside the mask.
+        constexpr int height = 64;
+        QImage strip(m_area.width(), height, QImage::Format_ARGB32_Premultiplied);
+        for (int top = 0; top < m_area.height(); top += height) {
+            const int rows = std::min(height, m_area.height() - top);
+            for (int y = 0; y < rows; ++y) {
+                const uchar *mask = m_pixels + (top + y) * m_mask.bytesPerLine();
+                auto *pixels = reinterpret_cast<QRgb *>(strip.scanLine(y));
+                for (int x = 0; x < m_area.width(); ++x)
+                    pixels[x] = shades[mask[x]];
+            }
+            painter.drawImage(m_area.topLeft() + QPoint(0, top), strip, QRect(0, 0, m_area.width(), rows));
+        }
+        painter.restore();
+    }
+
+private:
+    static constexpr int fraction = 16;
+    static constexpr int whole = 1 << fraction; // a pixel, and the coverage of one
+
+    struct Row {
+        int left = std::numeric_limits<int>::max(), right = -1; // the cells in use
+    };
+
+    // Where an edge is as it goes down a row at a time. The step is kept finer
+    // than the position, so that a tall edge still ends where it should.
+    class Descent {
+    public:
+        // The points are in pixels of the reach, the first above the second.
+        Descent(const QPointF &from, const QPointF &to)
+            : m_from(from), m_slope((to.x() - from.x()) / (to.y() - from.y())), m_step(std::llround(m_slope * whole * (1 << finer))) {}
+        qint64 across(double y) const { return std::llround((m_from.x() + (y - m_from.y()) * m_slope) * whole); }
+        void start(int y) { m_x = across(y) * (1 << finer); }
+        void next() { m_x += m_step; }
+        qint64 enter() const { return m_x >> finer; }
+        qint64 leave() const { return (m_x + m_step) >> finer; }
+        qint64 middle() const { return (m_x + m_step / 2) >> finer; }
+        // For how many rows it stays within the pixel it is in.
+        qint64 staying() const {
+            const qint64 pixel = m_x >> (finer + fraction) << (finer + fraction);
+            if (m_step == 0)
+                return std::numeric_limits<int>::max();
+            return m_step > 0 ? (pixel + (qint64(1) << (finer + fraction)) - 1 - m_x) / m_step : (m_x - pixel) / -m_step;
+        }
+
+    private:
+        static constexpr int finer = 16;
+        QPointF m_from;
+        double m_slope;
+        qint64 m_step, m_x = 0;
+    };
+
+    // In whole 64ths of a pixel, as QPainter does it.
+    QPointF inReach(const QPointF &point) const {
+        auto rounded = [](double position) { return std::trunc(position * 64) / 64; };
+        return QPointF(rounded(point.x()), rounded(point.y())) - m_area.topLeft() - m_reach.topLeft();
+    }
+
+    static void lay(uchar &pixel, int alpha) {
+        if (alpha > 254)
+            pixel = 255;
+        else
+            pixel = uchar(pixel + (unsigned(255 - pixel) * alpha + 127) / 255);
+    }
+
+    uchar *maskRow(int y) { return m_pixels + (m_reach.top() + y) * m_mask.bytesPerLine() + m_reach.left(); }
+
+    // Most of a tall line is rows with nothing in them but the two sides of one
+    // of its segments, away from its joins and ends. Those are filled at once.
+    void fillAlone(const QPointF *points, int count, int segment) {
+        QPointF from = points[segment - 1], to = points[segment];
+        if (from.y() > to.y())
+            std::swap(from, to);
+        double top = from.y() + m_width / 2, bottom = to.y() - m_width / 2;
+        for (int i = 1; i < count; ++i) {
+            if (i == segment)
+                continue;
+            const double high = std::min(points[i - 1].y(), points[i].y()), low = std::max(points[i - 1].y(), points[i].y());
+            // The rest of the line is above this segment, or below it.
+            if (low + high < from.y() + to.y())
+                top = std::max(top, low + m_width / 2);
+            else
+                bottom = std::min(bottom, high - m_width / 2);
+        }
+        const double origin = m_area.top() + m_reach.top();
+        const int first = std::max(int(std::ceil(m_toDevice.map(QPointF(0, top)).y() - origin)) + 1, 0);
+        const int last = std::min(int(std::floor(m_toDevice.map(QPointF(0, bottom)).y() - origin)) - 1, m_reach.height());
+        if (last - first < 4)
+            return;
+        const QPointF along = to - from;
+        const QPointF aside = QPointF(along.y(), -along.x()) * (m_width / 2 / std::hypot(along.x(), along.y()));
+        Descent left(inReach(m_toDevice.map(from - aside)), inReach(m_toDevice.map(to - aside)));
+        Descent right(inReach(m_toDevice.map(from + aside)), inReach(m_toDevice.map(to + aside)));
+        left.start(first);
+        right.start(first);
+        for (int y = first; y < last;) {
+            const qint64 start = left.enter() >> fraction, end = right.enter() >> fraction;
+            const int rows = int(std::min<qint64>({left.staying(), right.staying(), last - y}));
+            if (rows == 0 || start < 0 || start >= end || end >= m_reach.width()) {
+                cross(y, left.enter(), left.leave(), whole);
+                cross(y, right.enter(), right.leave(), -whole);
+                left.next();
+                right.next();
+                ++y;
+                continue;
+            }
+            // A steep side stays within one pixel for many rows.
+            const auto line = m_mask.bytesPerLine();
+            uchar *mask = maskRow(y);
+            for (int i = 0; i < rows; ++i, mask += line, left.next()) {
+                lay(mask[start], int((start + 1) * whole - left.middle()) >> (fraction - 8));
+                for (qint64 x = start + 1; x < end; ++x)
+                    mask[x] = 255;
+            }
+            mask = maskRow(y);
+            for (int i = 0; i < rows; ++i, mask += line, right.next())
+                lay(mask[end], int(right.middle() - end * whole) >> (fraction - 8));
+            y += rows;
+        }
+        m_done.emplace_back(first, last);
+    }
+
+    // The outline may overlap itself.
+    void fillRest(const QPainterPath &outline) {
+        QPointF start, from;
+        for (int i = 0; i < outline.elementCount(); ++i) {
+            const QPainterPath::Element element = outline.elementAt(i);
+            if (element.isMoveTo()) {
+                edge(from, start);
+                start = from = element;
+            } else if (element.isLineTo()) {
+                edge(from, element);
+                from = element;
+            } else { // a curve, whose other two points follow it
+                const QPointF a = element, b = outline.elementAt(i + 1), to = outline.elementAt(i + 2);
+                i += 2;
+                // The round joins and ends are a few pixels across at most, and
+                // most joins turn so little that they are as good as straight.
+                const int steps = (to - from).manhattanLength() < .5 ? 1 : 6;
+                QPointF last = from;
+                for (int step = 1; step <= steps; ++step) {
+                    const double t = double(step) / steps, u = 1 - t;
+                    const QPointF next = from * (u * u * u) + a * (3 * u * u * t) + b * (3 * u * t * t) + to * (t * t * t);
+                    edge(last, next);
+                    last = next;
+                }
+                from = to;
+            }
+        }
+        edge(from, start);
+    }
+
+    // Adds what an edge does to the coverage of the pixels it passes: summed up
+    // from the left, the cells of a row give how much of each pixel is inside.
+    void edge(QPointF from, QPointF to) {
+        from = inReach(from);
+        to = inReach(to);
+        if (from.y() == to.y())
+            return;
+        const int sign = from.y() < to.y() ? 1 : -1;
+        if (sign < 0)
+            std::swap(from, to);
+        Descent descent(from, to);
+        double top = std::max(from.y(), 0.);
+        const double bottom = std::min(to.y(), double(m_reach.height()));
+        for (const auto &[first, last] : m_done) {
+            edge(descent, top, std::min(bottom, double(first)), sign);
+            top = std::max(top, double(last));
+        }
+        edge(descent, top, bottom, sign);
+    }
+
+    void edge(Descent &descent, double top, double bottom, int sign) {
+        if (top >= bottom)
+            return;
+        const int first = int(top), last = int(bottom);
+        auto part = [&](int y, double from, double to) {
+            if (from < to)
+                cross(y, descent.across(from), descent.across(to), sign * int((to - from) * whole));
+        };
+        part(first, top, std::min(bottom, first + 1.));
+        descent.start(first + 1);
+        for (int y = first + 1; y < last; ++y, descent.next())
+            cross(y, descent.enter(), descent.leave(), sign * whole);
+        if (last > first)
+            part(last, last, bottom);
+    }
+
+    // An edge within one row, which goes down by this much of it.
+    void cross(int y, qint64 from, qint64 to, int down) {
+        if (from > to)
+            std::swap(from, to);
+        // Rounding may leave an edge a hair outside its own bounds.
+        const int end = m_reach.width() - 1;
+        const int left = std::clamp(int(from / whole), 0, end), right = std::clamp(int(to / whole), left, end);
+        int *cells = m_cells.data() + y * m_stride;
+        Row &row = m_rows[y];
+        row.left = std::min(row.left, left);
+        row.right = std::max(row.right, right + 1);
+        int before = 0; // how far down the edge has gone where it leaves a pixel
+        for (int x = left; x <= right; ++x) {
+            const qint64 corner = x * qint64(whole), enter = std::max(from, corner), leave = std::min(to, corner + whole);
+            const int gone = x == right ? down : int(down * (leave - from) / (to - from));
+            const int beyond = int((gone - before) * ((enter + leave) / 2 - corner) / whole);
+            cells[x] += gone - before - beyond;
+            cells[x + 1] += beyond;
+            before = gone;
+        }
+    }
+
+    // Lays the finished row over what is there, as painting it would.
+    void blend(int y) {
+        Row &row = m_rows[y];
+        if (row.right < 0)
+            return;
+        int *cells = m_cells.data() + y * m_stride;
+        uchar *mask = maskRow(y);
+        int sum = 0;
+        for (int x = row.left; x <= row.right; ++x) {
+            sum += cells[x];
+            cells[x] = 0;
+            if (const int alpha = std::abs(sum) / (whole / 256)) // never beyond the last pixel, where the sum is zero
+                lay(mask[x], alpha);
+        }
+        row = {};
+    }
+
+    const QPainterPathStroker m_stroker;
+    const double m_width;
+    const QTransform m_toDevice;
+    const QRect m_area;
+    QImage m_mask;
+    uchar *m_pixels = nullptr; // of the mask
+    // Of the line being stroked, and all zero between two of them.
+    std::vector<int> m_cells;
+    std::vector<Row> m_rows;
+    std::ptrdiff_t m_stride = 0;
+    QRect m_reach; // the part of the area it is in, counted from the area's corner
+    std::vector<std::pair<int, int>> m_done; // rows of it already filled, from and up to
+};
+
 void paintCurve(QPainter &painter, const QSizeF &size, const PlotView &view, const PlotCurve &curve) {
     // Dimmed as a finished picture. The strokes below overlap where they join,
     // and see-through ones would show every join as a darker bead.
@@ -840,25 +1141,38 @@ void paintCurve(QPainter &painter, const QSizeF &size, const PlotView &view, con
         return;
     }
 
-    // The time a stroke takes grows with the square of its length, so pixels
+    // The time a stroke takes grows with the square of its height, so pixels
     // are painted in short runs, whose round ends join them unseen. The exact
     // verticals that fill a band, one to a pixel column, are plain rectangles
     // side by side, which cost far less.
     constexpr int run = 8;
+    struct Piece {
+        const QPointF *points;
+        int count;
+        bool column; // one of those verticals
+    };
+    std::vector<Piece> pieces;
+    double heights = 0; // of the strokes, as far as they are in view, each squared, with the view's as the unit
     for (const QPolygonF &line : lines) {
         int start = 0;
         auto stroke = [&](int end) {
-            if (end > start)
-                painter.drawPolyline(line.constData() + start, end - start + 1);
+            if (end > start) {
+                const Piece piece{line.constData() + start, end - start + 1, false};
+                const auto [high, low] = std::minmax_element(piece.points, piece.points + piece.count,
+                                                            [](const QPointF &a, const QPointF &b) { return a.y() < b.y(); });
+                const double top = std::max(high->y(), 0.), bottom = std::min(low->y(), size.height());
+                // Near a pole much of a branch is above or below the view.
+                if (top - width < bottom + width)
+                    pieces.push_back(piece);
+                heights += std::pow(std::max(bottom - top, 0.) / size.height(), 2);
+            }
             start = end;
         };
         for (int i = 1; i < line.size(); ++i) {
             const QPointF &from = line.at(i - 1), &to = line.at(i);
             if (from.x() == to.x() && std::abs(from.y() - to.y()) > 2 * width) {
                 stroke(i - 1);
-                painter.setRenderHint(QPainter::Antialiasing, false);
-                painter.fillRect(QRectF(from.x() - .5, std::min(from.y(), to.y()), 1, std::abs(from.y() - to.y())), curve.color);
-                painter.setRenderHint(QPainter::Antialiasing);
+                pieces.push_back({&from, 2, true});
                 start = i;
             } else if (i - start == run) {
                 stroke(i);
@@ -866,6 +1180,38 @@ void paintCurve(QPainter &painter, const QSizeF &size, const PlotView &view, con
         }
         stroke(int(line.size()) - 1);
     }
+
+    // QPainter is quick enough for a curve that crosses the view a few times,
+    // and what it draws of one is what everything else is held up against.
+    const QTransform transform = painter.deviceTransform();
+    std::optional<SteepStroker> steep;
+    if (heights > 6 && painter.paintEngine()->type() == QPaintEngine::Raster && transform.type() <= QTransform::TxScale) {
+        // Wide enough for the ends of the curve, a few pixels out of view.
+        steep.emplace(painter.pen(), transform, transform.mapRect(QRectF(-6, 0, size.width() + 12, size.height())).toAlignedRect());
+        if (!steep->isValid())
+            steep.reset();
+    }
+    auto hidden = [&](const QPointF &a, const QPointF &b) {
+        return std::max(a.y(), b.y()) < -width || std::min(a.y(), b.y()) > size.height() + width;
+    };
+    for (const Piece &piece : pieces) {
+        const QPointF *first = piece.points, *last = first + piece.count - 1;
+        if (piece.column) {
+            painter.setRenderHint(QPainter::Antialiasing, false);
+            painter.fillRect(QRectF(first->x() - .5, std::min(first->y(), last->y()), 1, std::abs(first->y() - last->y())), curve.color);
+            painter.setRenderHint(QPainter::Antialiasing);
+        } else if (steep) {
+            while (last - first > 1 && hidden(first[0], first[1]))
+                ++first;
+            while (last - first > 1 && hidden(last[-1], last[0]))
+                --last;
+            steep->stroke(first, int(last - first) + 1);
+        } else {
+            painter.drawPolyline(first, piece.count);
+        }
+    }
+    if (steep)
+        steep->paint(painter, curve.color);
 }
 
 // ---- The read-out

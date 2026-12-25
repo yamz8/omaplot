@@ -95,7 +95,9 @@ private slots:
     void failedExportLeavesNothingBehind();
     void failedExportKeepsTheOldFile();
     void refusesOtherSuffixesAndSizes();
+    void manyBranchesLookAsQtDrawsThem();
     void paintsQuickly();
+    void paintsManyBranchesQuickly();
     void looks();
 };
 
@@ -664,6 +666,57 @@ void PlotTests::refusesOtherSuffixesAndSizes() {
     QVERIFY(QDir(directory.path()).isEmpty());
 }
 
+void PlotTests::manyBranchesLookAsQtDrawsThem() {
+    // A curve with many steep strokes isn't drawn by QPainter, which would take
+    // too long over it, but must not look any different for that.
+    const QSize size(800, 600);
+    for (const Function &function : {Function([](double x) { return std::tan(5 * x); }), Function([](double x) { return 1 / std::cos(7 * x); })}) {
+        for (const double scale : {1., 1.25, 2.}) {
+            for (const bool selected : {false, true}) {
+                PlotScene scene = sceneOf({function});
+                scene.style.foreground = scene.style.background; // no grid to be seen
+                scene.curves.first().selected = selected;
+                const QImage image = renderPlot(size, scene, scale);
+
+                QImage expected(image.size(), image.format());
+                expected.setDevicePixelRatio(scale);
+                expected.fill(scene.style.background);
+                QPainter painter(&expected);
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.setPen(QPen(scene.curves.first().color, selected ? 3 : 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                for (const QPolygonF &line : sampleCurve(function, scene.view, size))
+                    for (int i = 0; i + 1 < line.size(); i += 8)
+                        painter.drawPolyline(line.constData() + i, std::min(9, int(line.size()) - i));
+                // The numbers have an outline that covers the curve.
+                for (const PlotLabel &label : plotAxisLabels(size, scene))
+                    painter.fillRect(label.rect.adjusted(-4, -4, 4, 4), scene.style.background);
+                painter.end();
+
+                const auto labels = plotAxisLabels(size, scene);
+                int most = 0;
+                double sum = 0;
+                for (int y = 0; y < image.height(); ++y) {
+                    for (int x = 0; x < image.width(); ++x) {
+                        const QRgb a = image.pixel(x, y), b = expected.pixel(x, y);
+                        const QPointF point(x / scale, y / scale);
+                        const int apart = std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+                        if (!apart)
+                            continue;
+                        if (std::any_of(labels.begin(), labels.end(), [&](const PlotLabel &label) { return label.rect.adjusted(-5, -5, 5, 5).contains(point); }))
+                            continue;
+                        most = std::max(most, apart);
+                        sum += apart;
+                    }
+                }
+                // Of 255. The few pixels furthest apart are where strokes join.
+                const QString found = QString("%1 at most, %2 on average, at scale %3").arg(most).arg(sum / image.width() / image.height()).arg(scale);
+                QVERIFY2(most < 64 && sum < .5 * image.width() * image.height(), qPrintable(found));
+                QVERIFY2(most > 0, "This was drawn by QPainter after all, so it tests nothing");
+            }
+        }
+    }
+}
+
 void PlotTests::paintsQuickly() {
     const QSize size(1600, 1000);
     auto measure = [&](const char *name, const PlotScene &scene) {
@@ -712,6 +765,42 @@ void PlotTests::paintsQuickly() {
     // Far above what it takes, so only a gross slowdown fails on a busy machine.
     QVERIFY(time < 100);
     QVERIFY(band < 200);
+}
+
+void PlotTests::paintsManyBranchesQuickly() {
+    // Hundreds of strokes from the bottom of the view to the top. Each frame
+    // took 75 to 230 ms on a quiet two-core laptop, and takes 20 to 25 now. It
+    // is held up against a band that fills the same pixels with plain
+    // rectangles, so that a slow or busy machine is slow at both.
+    const QSize size(1600, 1000);
+    auto frame = [&](const PlotScene &scene) {
+        QImage image(size, QImage::Format_ARGB32_Premultiplied);
+        double best = 1e9;
+        for (int i = 0; i < 10; ++i) {
+            QPainter painter(&image);
+            QElapsedTimer timer;
+            timer.start();
+            paintPlot(painter, size, scene);
+            best = std::min(best, timer.nsecsElapsed() / 1e6);
+        }
+        return best;
+    };
+    PlotScene zoomedOut = sceneOf({[](double x) { return std::tan(x); }}, size);
+    zoomedOut.view = {-1000, 1000, -625, 625};
+    const QList<std::pair<const char *, PlotScene>> scenes{
+        {"tan(100x)", sceneOf({[](double x) { return std::tan(100 * x); }}, size)},
+        {"1/sin(50x)", sceneOf({[](double x) { return 1 / std::sin(50 * x); }}, size)},
+        {"tan(x), zoomed out", zoomedOut},
+    };
+    for (auto [name, scene] : scenes) {
+        for (const bool selected : {false, true}) {
+            scene.curves.first().selected = selected;
+            const double band = frame(sceneOf({[](double x) { return 9 * std::sin(1000 * x); }}, size));
+            const double time = frame(scene);
+            qInfo("%s%s: %.1f ms, a band %.1f ms", name, selected ? ", selected" : "", time, band);
+            QVERIFY2(time < std::max(40., 3.5 * band), name);
+        }
+    }
 }
 
 // Tests can't judge a drawing. With OMAPLOT_LOOKS set to a directory, this
