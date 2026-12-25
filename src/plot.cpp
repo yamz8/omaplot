@@ -98,7 +98,8 @@ bool drawable(double min, double max) {
 struct Sample {
     double x;     // in graph units
     double pixel; // the same, in pixels
-    double y;     // in pixels, NaN where undefined
+    double y;     // in pixels, NaN where undefined, and kept near the view
+    double value; // in graph units, as the function gave it
     bool defined() const { return !std::isnan(y); }
 };
 
@@ -129,7 +130,7 @@ public:
         }
         for (int i = 0; i < columns; ++i) {
             // One column of an oscillation may line up by chance.
-            const bool between = i > 0 && i + 1 < columns && details[i - 1].rough && details[i + 1].rough;
+            const bool between = (i == 0 || details[i - 1].rough) && (i + 1 == columns || details[i + 1].rough);
             if (details[i].rough || between)
                 examine(details[i], i - 2, edges[i], edges[i + 1]);
         }
@@ -140,14 +141,34 @@ public:
             if (column.band) {
                 // Samples miss the exact peaks, by a different amount in each
                 // column. The neighbors' peaks even that out.
-                double low = column.low, high = column.high;
+                double low = column.low, high = column.high, gapLow = column.gapLow, gapHigh = column.gapHigh;
                 for (int j : {i - 1, i + 1}) {
                     if (j >= 0 && j < columns && details[j].band) {
                         low = std::min(low, details[j].low);
                         high = std::max(high, details[j].high);
+                        if (details[j].gap && details[j].gapLow < gapHigh && details[j].gapHigh > gapLow) {
+                            gapLow = std::max(gapLow, details[j].gapLow);
+                            gapHigh = std::min(gapHigh, details[j].gapHigh);
+                        }
                     }
                 }
                 const double middle = i - 1.5;
+                if (column.jumping) {
+                    // Which branch a neighbor would join is unknowable, so the
+                    // column stands alone, in two parts where the curve never
+                    // has the values between them.
+                    const bool gap = column.gap && gapLow < gapHigh;
+                    finish();
+                    add(QPointF(middle, low));
+                    if (gap) {
+                        add(QPointF(middle, gapLow));
+                        finish();
+                        add(QPointF(middle, gapHigh));
+                    }
+                    add(QPointF(middle, high));
+                    finish();
+                    continue;
+                }
                 const bool lowFirst = m_line.isEmpty() || std::abs(m_line.last().y() - low) < std::abs(m_line.last().y() - high);
                 add(QPointF(middle, lowFirst ? low : high));
                 add(QPointF(middle, lowFirst ? high : low));
@@ -164,7 +185,9 @@ public:
                 connect(*previous, sample);
                 previous = &sample;
             }
-            if (column.inner.empty() && from.defined() && to.defined()) {
+            // Three samples can line up across a pole by chance, so a tall step
+            // is always checked for one.
+            if (column.inner.empty() && from.defined() && to.defined() && std::abs(from.y - to.y) < 8) {
                 if (m_line.isEmpty())
                     add(from);
                 add(to);
@@ -185,7 +208,10 @@ private:
     struct Column {
         bool rough = false;
         bool band = false;
-        double low = 0, high = 0;  // of a band
+        double low = std::numeric_limits<double>::infinity(), high = -low; // of a band
+        bool jumping = false; // of a band, whether branches end inside it
+        bool gap = false;     // in a jumping band, between gapLow and gapHigh
+        double gapLow = 0, gapHigh = 0;
         std::vector<Sample> inner; // of a rough column that isn't one
     };
 
@@ -195,7 +221,7 @@ private:
         double y = std::numeric_limits<double>::quiet_NaN();
         if (std::isfinite(value))
             y = std::clamp((m_view.yMax - value) / (m_view.yMax - m_view.yMin) * height, -m_margin, height + m_margin);
-        return {x, (x - m_view.xMin) / (m_view.xMax - m_view.xMin) * width, y};
+        return {x, (x - m_view.xMin) / (m_view.xMax - m_view.xMin) * width, y, value};
     }
 
     Sample atPixel(double pixel) const {
@@ -239,7 +265,209 @@ private:
         return kept;
     }
 
-    void examine(Column &column, double left, const Sample &from, const Sample &to) const {
+    // Halves toward the steepest part between two defined samples. A continuous
+    // curve flattens out as the steps shrink, however steep; a jump stays as
+    // tall as it is. Stops at an undefined point, and returns it.
+    std::optional<Sample> narrow(Sample &left, Sample &right, int steps) const {
+        for (; steps > 0 && std::abs(left.y - right.y) > 1; --steps) {
+            const double x = left.x + (right.x - left.x) / 2;
+            if (x <= left.x || x >= right.x)
+                break;
+            const Sample middle = at(x);
+            if (!middle.defined())
+                return middle;
+            (std::abs(left.y - middle.y) > std::abs(middle.y - right.y) ? right : left) = middle;
+        }
+        return {};
+    }
+
+    // Notes how far the curve gets on both sides of the jump, which the samples
+    // around it fall short of.
+    bool jumpsBetween(Sample left, Sample right, Column &column) {
+        if (!left.defined() || !right.defined() || std::abs(left.y - right.y) <= 1.5)
+            return false;
+        const bool jumps = narrow(left, right, m_jumps < 100 ? 40 : 24) || std::abs(left.y - right.y) > 1;
+        if (jumps) {
+            ++m_jumps;
+            column.jumping = true;
+            column.low = std::min({column.low, left.y, right.y});
+            column.high = std::max({column.high, left.y, right.y});
+        }
+        return jumps;
+    }
+
+    // Whether a column that turns more than once does so only by jumping, so
+    // that the few branches in it can be drawn as the lines they are. The curve
+    // rises to a pole, drops, and rises again, without ever turning back.
+    bool isFewBranches(const std::vector<Sample> &samples, Column &column) {
+        int jumps = 0, turns = 0;
+        bool turning = false;
+        double direction = 0;
+        for (int i = 1; i < int(samples.size()); ++i) {
+            const Sample &from = samples[i - 1], &to = samples[i];
+            const double change = to.y - from.y;
+            // An oscillation is known for one after a few samples. From there
+            // on only a jump tall enough to show, sin(1000x) + 1/x at 0, matters.
+            if (turning && !(std::abs(change) > m_size.height() / 4))
+                continue;
+            if (jumpsBetween(from, to, column)) {
+                // With more than this the samples no longer tell the branches apart.
+                if (++jumps > 2)
+                    return false;
+                turns = 0;
+                direction = 0;
+            } else if (std::abs(change) > .5) {
+                turns += change * direction < 0;
+                direction = change;
+                turning |= turns > 1;
+            }
+        }
+        return !turning;
+    }
+
+    // Where the curve passes through this height, or nothing if it only leaps
+    // over it at poles. Between a sample above and one below there is one or
+    // the other, and halving finds it even where branches are far too dense to
+    // follow. One place to pass through is enough, but tan(x) has them only on
+    // the way up and leaps on the way down, so both ways are tried.
+    std::optional<Sample> passesThrough(double level, std::vector<Sample> samples) const {
+        const double height = m_view.yMax - level / m_size.height() * (m_view.yMax - m_view.yMin);
+        int leaps[2] = {0, 0};
+        double pole = 0;
+        const Sample *previous = nullptr;
+        for (const Sample &sample : samples) {
+            if (!sample.defined())
+                continue;
+            const bool below = sample.y > level;
+            if (previous && (previous->y > level) != below && leaps[below] < 5) {
+                Sample left = *previous, right = sample;
+                // Both ends stay out of view at a pole, but also for long in an
+                // oscillation much taller than the view. Only at a pole does the
+                // nearer of them keep getting farther away. A step, or a curve
+                // that couldn't be followed, counts as passing.
+                auto distance = [&] { return std::min(std::abs(left.value - height), std::abs(right.value - height)); };
+                int outside = 0;
+                double before = 0;
+                bool leap = false;
+                for (int i = 0; i < 40 && outside < 13 && !leap && std::abs(left.y - right.y) > 1; ++i) {
+                    const Sample middle = at(left.x + (right.x - left.x) / 2);
+                    if (!middle.defined()) {
+                        leap = true; // on the pole itself
+                        break;
+                    }
+                    ((middle.y > level) == below ? right : left) = middle;
+                    const auto [top, bottom] = std::minmax(left.y, right.y);
+                    outside = top < 0 && bottom > m_size.height() ? outside + 1 : 0;
+                    if (outside == 5)
+                        before = distance();
+                    leap = outside == 13 && distance() > 32 * before;
+                }
+                if (!leap)
+                    return left;
+                ++leaps[below];
+                pole = left.x;
+            }
+            previous = &sample;
+        }
+        if (leaps[0] && leaps[1])
+            return {};
+        // One way only means a single leap, with everything before it on one
+        // side and everything after it on the other. If the curve came back it
+        // would stay about as long as it did here, cut short by the edge of the
+        // column, so steps of half that length can't miss it.
+        const double first = samples.front().x, last = samples.back().x;
+        const bool longAfter = last - pole > pole - first;
+        const double brief = longAfter ? pole - first : last - pole, rest = longAfter ? last - pole : pole - first;
+        if (!(brief * 32 > rest)) { // too brief to say
+            Sample unknown = at(pole);
+            unknown.y = level;
+            return unknown;
+        }
+        const int steps = int(std::ceil(2 * rest / brief));
+        std::vector<Sample> strays;
+        for (int i = 0; i < steps; ++i) {
+            const Sample sample = at((longAfter ? pole : first) + rest * (i + .5) / steps);
+            // Only the way down, leaps[1], has the higher side before it.
+            if (sample.defined() && (sample.y > level) != (longAfter == bool(leaps[1])))
+                strays.push_back(sample);
+        }
+        if (strays.empty())
+            return {};
+        samples.insert(samples.end(), strays.begin(), strays.end());
+        std::sort(samples.begin(), samples.end(), [](const Sample &a, const Sample &b) { return a.x < b.x; });
+        return passesThrough(level, std::move(samples));
+    }
+
+    // 1/sin(x) has no values between -1 and 1, and a band of it none either.
+    void findGap(Column &column, double left, const std::vector<Sample> &samples) {
+        std::vector<Sample> byHeight;
+        for (const Sample &sample : samples)
+            if (sample.defined())
+                byHeight.push_back(sample);
+        auto higher = [](const Sample &a, const Sample &b) { return a.y < b.y; };
+        std::sort(byHeight.begin(), byHeight.end(), higher);
+        // A gap goes on from one column to the next, so the last one is the
+        // first guess, and where there was none the search is short.
+        const int tries = m_gapless ? 4 : 12;
+        std::optional<double> guess = m_gapLevel;
+        m_gapless = true;
+        m_gapLevel.reset();
+        for (int i = 0; i < tries; ++i) {
+            // Any stretch in view without a sample could be it. The likeliest is
+            // tall and has as many samples above it as below.
+            double likeliest = 0;
+            int at = 0;
+            for (int i = 1; i < int(byHeight.size()); ++i) {
+                const double height = std::min(byHeight[i].y, m_size.height()) - std::max(byHeight[i - 1].y, 0.);
+                const double balance = std::min(i, int(byHeight.size()) - i);
+                const double likely = height * balance * balance;
+                if (height > 2 && likely > likeliest) {
+                    likeliest = likely;
+                    at = i;
+                }
+            }
+            if (guess) {
+                const auto next = std::find_if(byHeight.begin(), byHeight.end(), [&](const Sample &sample) { return sample.y > *guess; });
+                if (next != byHeight.begin() && next != byHeight.end())
+                    at = int(next - byHeight.begin());
+                guess.reset();
+            }
+            if (!at)
+                return;
+            Sample above = byHeight[at - 1], below = byHeight[at];
+            const double level = (std::max(above.y, 0.) + std::min(below.y, m_size.height())) / 2;
+            std::optional<Sample> passing = passesThrough(level, samples);
+            if (!passing) {
+                // A few samples can miss the places it passes through, so look at more.
+                std::vector<Sample> more = samples;
+                for (int i = 13; i <= 28; ++i)
+                    more.push_back(atPixel(left + std::fmod(i * .6180339887, 1)));
+                std::sort(more.begin(), more.end(), [](const Sample &a, const Sample &b) { return a.x < b.x; });
+                passing = passesThrough(level, more);
+            }
+            if (passing) {
+                byHeight.insert(std::upper_bound(byHeight.begin(), byHeight.end(), *passing, higher), *passing);
+                continue;
+            }
+            for (double step = 1. / 24; step > 1. / 400; step /= 2) {
+                for (double side : {-step, step}) {
+                    const Sample lower = atPixel(above.pixel + side), upper = atPixel(below.pixel + side);
+                    if (lower.y > above.y && lower.y < level)
+                        above = lower;
+                    if (upper.y < below.y && upper.y > level)
+                        below = upper;
+                }
+            }
+            column.gap = column.jumping = true;
+            column.gapLow = above.y;
+            column.gapHigh = below.y;
+            m_gapless = false;
+            m_gapLevel = level;
+            return;
+        }
+    }
+
+    void examine(Column &column, double left, const Sample &from, const Sample &to) {
         constexpr int count = 8;
         std::vector<Sample> inner;
         inner.reserve(count);
@@ -266,10 +494,18 @@ private:
         for (const Sample &sample : inner)
             visit(sample);
         visit(to);
-        if (turns < 2) {
+        // Unless it is plainly simple it is looked at closer still, since a few
+        // samples of many branches can line up by chance.
+        if (turns < 2 && !(high - low > (turns ? 8 : m_size.height()))) {
             column.inner = std::move(inner);
             return;
         }
+        std::vector<Sample> samples;
+        samples.reserve(count + 14);
+        samples.push_back(from);
+        samples.insert(samples.end(), inner.begin(), inner.end());
+        samples.push_back(to);
+        const bool fewBranches = isFewBranches(samples, column);
         // Multiples of the golden ratio spread evenly without repeating.
         double lowAt = left, highAt = left;
         for (int i = 1; i <= 12; ++i) {
@@ -281,6 +517,12 @@ private:
             if (sample.y >= high)
                 highAt = sample.pixel;
             visit(sample);
+            samples.push_back(sample);
+        }
+        std::sort(samples.begin(), samples.end(), [](const Sample &a, const Sample &b) { return a.x < b.x; });
+        if (fewBranches && isFewBranches(samples, column)) {
+            column.inner.assign(samples.begin() + 1, samples.end() - 1);
+            return;
         }
         for (const Sample &sample : inner) {
             if (sample.y == low)
@@ -303,8 +545,12 @@ private:
             }
         }
         column.band = true;
-        column.low = low;
-        column.high = high;
+        column.low = std::min(column.low, low);
+        column.high = std::max(column.high, high);
+        // Beyond a gap on either side the curve runs off to a pole. Next to a
+        // column with one, that the samples met no pole here is only chance.
+        if (m_gapLevel || (column.jumping && column.low < 0 && column.high > m_size.height()))
+            findGap(column, left, samples);
     }
 
     // Draws from one sample to the next, unless the curve is broken between them.
@@ -327,21 +573,12 @@ private:
         if (m_line.isEmpty())
             add(from);
         if (std::abs(from.y - to.y) > 1.5) {
-            // Halve toward the steepest part. A continuous curve flattens out
-            // as the steps shrink, however steep; a jump stays as tall as it is.
             Sample left = from, right = to;
-            for (int i = effort(40, 14); i > 0 && std::abs(left.y - right.y) > 1; --i) {
-                const double x = left.x + (right.x - left.x) / 2;
-                if (x <= left.x || x >= right.x)
-                    break;
-                const Sample middle = at(x);
-                if (!middle.defined()) {
-                    connect(left, middle);
-                    connect(middle, right);
-                    add(to);
-                    return;
-                }
-                (std::abs(left.y - middle.y) > std::abs(middle.y - right.y) ? right : left) = middle;
+            if (const auto hole = narrow(left, right, effort(40, 14))) {
+                connect(left, *hole);
+                connect(*hole, right);
+                add(to);
+                return;
             }
             if (std::abs(left.y - right.y) > 1) {
                 ++m_breaks;
@@ -400,7 +637,10 @@ private:
     const PlotView m_view;
     const QSizeF m_size;
     const double m_margin;
-    int m_breaks = 0;
+    int m_breaks = 0; // drawn so far
+    int m_jumps = 0;  // met while examining columns, before any is drawn
+    bool m_gapless = false;           // whether the last band searched for a gap had none
+    std::optional<double> m_gapLevel; // a height inside the one it had
     QPolygonF m_line;
     QList<QPolygonF> m_lines;
 };

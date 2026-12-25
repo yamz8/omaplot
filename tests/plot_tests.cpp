@@ -74,12 +74,17 @@ private slots:
     void panFollowsThePointer();
     void resizeKeepsTheScale();
     void breaksAtAsymptotes();
+    void neverCrossesAPole();
+    void neverCrossesAPoleOfTheCosecant();
+    void breaksAtSteepSawteeth();
+    void denseBranchesFillTheColumn();
     void breaksAtSteps();
     void steepCurvesStayConnected_data();
     void steepCurvesStayConnected();
     void reachesTheEdgeOfTheDomain();
     void aMissingPointIsNoGap();
     void fastOscillationFillsABand();
+    void anOscillationTallerThanTheViewIsNoPole();
     void coordinatesStayFiniteAndSmall();
     void curveColorsAreReadableAndDistinct();
     void selectedCurveIsHeavierAndOnTop();
@@ -293,6 +298,115 @@ void PlotTests::breaksAtAsymptotes() {
     QCOMPARE(tallestStroke(tangent), 0.);
 }
 
+// Whether a pole falls inside a column, and where, depends on the exact bounds,
+// so these go through many views rather than a few round ones.
+QList<PlotView> manyViews(const QSizeF &size) {
+    QList<PlotView> views;
+    for (double zoom : {.13, .41, .77, 1., 1.3, 2.44140625, 4.7})
+        for (double pan : {0., .37, 3.0171})
+            views.append(PlotView{-10 * zoom + pan, 10 * zoom + pan, -10 * zoom * size.height() / size.width(),
+                                  10 * zoom * size.height() / size.width()});
+    return views;
+}
+
+void PlotTests::neverCrossesAPole() {
+    int crossings = 0, segments = 0;
+    QString first;
+    for (const QSizeF &size : {QSizeF(989, 676), QSizeF(640, 460), QSizeF(1920, 1080)}) {
+        for (const PlotView &view : manyViews(size)) {
+            const double unitsPerPixel = (view.xMax - view.xMin) / size.width();
+            for (double k : {.5, 1., 2., 3., 5., 7., 10., 13.7, 25., 50.}) {
+                for (const QPolygonF &line : sampleCurve([k](double x) { return std::tan(k * x); }, view, size)) {
+                    for (int i = 1; i < line.size(); ++i) {
+                        const QPointF from = line.at(i - 1), to = line.at(i);
+                        if (std::abs(from.y() - to.y()) < 8)
+                            continue;
+                        // A vertical down the middle of a pixel column stands for all of
+                        // it. Any other line may end on a pole, give or take rounding.
+                        const bool column = from.x() == to.x() && from.x() - std::floor(from.x()) == .5;
+                        const double half = column ? .5 : -1e-6;
+                        auto branch = [&](double pixel) { return std::floor((view.xMin + pixel * unitsPerPixel) * k / pi + .5); };
+                        // Between two poles a branch covers every y there is,
+                        // so only a column with a single one has to have a gap.
+                        ++segments;
+                        if (branch(std::max(from.x(), to.x()) + half) - branch(std::min(from.x(), to.x()) - half) == 1) {
+                            if (!crossings++)
+                                first = QString("tan(%1x) at %2 from x = %3 to %4").arg(k).arg(from.x()).arg(view.xMin).arg(view.xMax);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    QVERIFY2(crossings == 0, qPrintable(QString("%1 of %2, first %3").arg(crossings).arg(segments).arg(first)));
+}
+
+void PlotTests::neverCrossesAPoleOfTheCosecant() {
+    // It has no values between -1 and 1, so however dense its branches are,
+    // nothing may be drawn through zero.
+    int crossings = 0;
+    QString first;
+    for (const QSizeF &size : {QSizeF(989, 676), QSizeF(640, 460), QSizeF(1920, 1080)}) {
+        for (const PlotView &view : manyViews(size)) {
+            for (double k : {1., 7., 50., 333., 1000., 12345.}) {
+                const double zero = view.toPixel({0, 0}, size).y();
+                bool above = false, below = false;
+                for (const QPolygonF &line : sampleCurve([k](double x) { return 1 / std::sin(k * x); }, view, size)) {
+                    for (int i = 1; i < line.size(); ++i) {
+                        const bool crosses = (line.at(i - 1).y() < zero) != (line.at(i).y() < zero);
+                        if (crosses && !crossings++)
+                            first = QString("1/sin(%1x) at %2 from x = %3 to %4").arg(k).arg(line.at(i).x()).arg(view.xMin).arg(view.xMax);
+                        above |= line.at(i).y() < zero;
+                        below |= line.at(i).y() > zero;
+                    }
+                }
+                QVERIFY(above && below);
+            }
+        }
+    }
+    QVERIFY2(crossings == 0, qPrintable(QString("%1, first %2").arg(crossings).arg(first)));
+
+    // A pole in the middle of a fast oscillation is still one.
+    for (double pan : {0., .003, .0071, .0119}) {
+        const auto lines = sampled([](double x) { return std::sin(1000 * x) / 2 + 1 / x; }, {-10 + pan, 10 + pan, -7.5, 7.5});
+        QCOMPARE(tallestStroke(lines), 0.);
+    }
+}
+
+void PlotTests::breaksAtSteepSawteeth() {
+    // A jump of a finite height, on a curve steep enough to be seen moving
+    // on both sides of it within one column.
+    for (double pan : {0., .0037, .0121, .0193}) {
+        const PlotView view{-1 + pan, 1 + pan, -1, 21};
+        for (const QPolygonF &line : sampled([](double x) { return 20 * (5 * x - std::floor(5 * x)); }, view))
+            for (int i = 1; i < line.size(); ++i)
+                QVERIFY2(line.at(i).y() < line.at(i - 1).y() + 1, qPrintable(QString::number(line.at(i).x())));
+    }
+}
+
+void PlotTests::denseBranchesFillTheColumn() {
+    // Several whole branches in every column pass through every y there.
+    for (double frequency : {1000., 1234.5, 20000.}) {
+        const PlotScene scene = sceneOf({[=](double x) { return std::tan(frequency * x); }});
+        const QImage image = renderPlot(canvas.toSize(), scene);
+        for (int row : {40, 250, 520})
+            for (int x = 0; x < 380; ++x)
+                QVERIFY2(image.pixelColor(x, row) == scene.curves.first().color,
+                         qPrintable(QString("tan(%1x) at %2, %3").arg(frequency).arg(x).arg(row)));
+    }
+    // Only a few branches to a column, in a view so tall that they are rarely
+    // sampled near its top, must not leave slits either.
+    PlotScene tall = sceneOf({[](double x) { return std::tan(50 * x); }}, {480, 330});
+    for (double pan : {0., .37, 3.0171}) {
+        tall.view = {-47 + pan, 47 + pan, -30, 30};
+        const QImage image = renderPlot({480, 330}, tall);
+        for (int row = 20; row < 310; row += 10)
+            for (int x = 0; x < 200; ++x)
+                if (row < 170 || row > 190) // clear of the numbers
+                    QVERIFY2(image.pixelColor(x, row) == tall.curves.first().color, qPrintable(QString("%1, %2").arg(x).arg(row)));
+    }
+}
+
 void PlotTests::breaksAtSteps() {
     const auto lines = sampled([](double x) { return std::floor(x); });
     QVERIFY(lines.size() >= 20 && lines.size() <= 22);
@@ -367,6 +481,20 @@ void PlotTests::fastOscillationFillsABand() {
         const int row = int(250 * scale); // clear of the numbers
         for (int x = 0; x < 380 * scale; ++x)
             QCOMPARE(image.pixelColor(x, row), scene.curves.first().color);
+    }
+}
+
+void PlotTests::anOscillationTallerThanTheViewIsNoPole() {
+    // It is hardly ever sampled inside the view, but passes through all of it.
+    for (double scale : {1e-9, 1e-6}) {
+        const PlotView view{-10 * scale, 10 * scale, -7.5 * scale, 7.5 * scale};
+        for (const Function &function : {Function([](double x) { return std::sin(1 / x); }), Function([=](double x) { return std::sin(1000 / scale * x); })}) {
+            int crossing = 0;
+            for (const QPolygonF &line : sampled(function, view))
+                for (int i = 1; i < line.size(); ++i)
+                    crossing += (line.at(i - 1).y() < 300) != (line.at(i).y() < 300);
+            QVERIFY2(crossing > 600, qPrintable(QString::number(crossing)));
+        }
     }
 }
 
@@ -530,6 +658,28 @@ void PlotTests::paintsQuickly() {
                                      [](double x) { return std::sin(x) / x; }, [](double x) { return std::exp(x); },
                                      [](double x) { return std::tan(x); }, [](double x) { return 1 / x; },
                                      [](double x) { return std::sqrt(x); }, [](double x) { return std::floor(x); }}, size);
+    // Finding the points, apart from painting them.
+    auto measureSampling = [&](const char *name, const Function &function) {
+        double best = 1e9;
+        for (int i = 0; i < 10; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            sampleCurve(function, PlotView::initial(size), size);
+            best = std::min(best, timer.nsecsElapsed() / 1e6);
+        }
+        qInfo("sampling %s: %.2f ms", name, best);
+        return best;
+    };
+    measureSampling("sin(x)", [](double x) { return std::sin(x); });
+    measureSampling("x^2 - 3", [](double x) { return x * x - 3; });
+    measureSampling("tan(x)", [](double x) { return std::tan(x); });
+    measureSampling("tan(10x)", [](double x) { return std::tan(10 * x); });
+    measureSampling("1/sin(50x)", [](double x) { return 1 / std::sin(50 * x); });
+    measureSampling("sin(50x)", [](double x) { return std::sin(50 * x); });
+    measureSampling("sin(1000x)", [](double x) { return std::sin(1000 * x); });
+    const double worst = std::max(measureSampling("tan(1000x)", [](double x) { return std::tan(1000 * x); }),
+                                  measureSampling("1/sin(1000x)", [](double x) { return 1 / std::sin(1000 * x); }));
+    QVERIFY(worst < 200);
     measure("grid alone", sceneOf({}, size));
     const double time = measure("eight curves", usual);
     const double band = measure("full-height band", sceneOf({[](double x) { return 9 * std::sin(1000 * x); }}, size));
