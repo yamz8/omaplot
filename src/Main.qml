@@ -112,6 +112,13 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+E"; autoRepeat: false; onActivated: backend.exportImage() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
 
+    // A pointer left lying on the graph would read out over the curve being typed.
+    onTypingChanged: if (typing) graph.hideReadOut()
+    Connections {
+        target: win.typing ? win.activeFocusItem as TextField : null
+        function onTextEdited() { graph.hideReadOut() }
+    }
+
     // A function given on the command line is selected before the list is there.
     Component.onCompleted: followSelection()
     Connections {

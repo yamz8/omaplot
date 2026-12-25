@@ -459,18 +459,157 @@ private slots:
         m_item->setPointer({450, 200});
         QCOMPARE(m_item->scene().trace->curve, 0);
         QVERIFY(near(m_item->scene().trace->x, 5));
-        m_backend->pan(-150, 240);
+        m_backend->pan(-150, 100);
         QCOMPARE(m_item->scene().trace->curve, 0);
         QVERIFY(near(m_item->scene().trace->x, 5));
         m_now += ViewEase::kDuration / 2;
         m_item->advance();
-        // The curve has slid away, and the selected one is read where the pointer is now.
-        QCOMPARE(m_item->scene().trace->curve, 1);
+        // The curve has slid away, and is read where the pointer is now.
+        QCOMPARE(m_item->scene().trace->curve, 0);
         QVERIFY(near(m_item->scene().trace->x, 5 + .875 * 5));
         QVERIFY(near(m_item->scene().trace->x, m_item->shownView().toValue({450, 0}, kSize).x()));
         m_now += ViewEase::kDuration;
         m_item->advance();
         QVERIFY(near(m_item->scene().trace->x, 10));
+    }
+
+    void theReadOutKeepsItsFunctionThroughAKey() {
+        create({"0", "3", "x^3"});
+        m_backend->select(0);
+        m_item->setTracing(true);
+        // On the second one, and the first one slides to where the pointer is.
+        m_item->setPointer({100, 112});
+        QCOMPARE(m_item->scene().trace->curve, 1);
+        const double x = m_item->scene().trace->x;
+        const auto ease = [&](int curve) {
+            for (int frame = 0; frame < 20; ++frame) {
+                m_now += 10;
+                m_item->advance();
+                QCOMPARE(m_item->scene().trace->curve, curve);
+                // Straight above or below the pointer.
+                QVERIFY(near(m_item->shownView().toPixel({m_item->scene().trace->x, 0}, kSize).x(), 100, 1));
+            }
+            QVERIFY(m_item->shownView() == m_backend->view());
+        };
+        m_backend->pan(0, -90);
+        ease(1);
+        QVERIFY(near(m_item->scene().trace->x, x));
+        // Now the pointer is on the first one, which it stays off until it moves.
+        QCOMPARE(m_item->functionAt({100, 112}), 0);
+        m_item->setTracing(false);
+        QVERIFY(!m_item->scene().trace);
+        m_item->setTracing(true);
+        QCOMPARE(m_item->scene().trace->curve, 1);
+        m_item->setPointer({101, 112});
+        QCOMPARE(m_item->scene().trace->curve, 0);
+
+        // The same with F, whose view has nothing in common with this one.
+        m_item->setPointer({100, 22});
+        QCOMPARE(m_item->scene().trace->curve, 1);
+        m_backend->fitFunctions();
+        ease(1);
+        QVERIFY(near(m_item->scene().trace->x, x));
+
+        // On no curve it reads the selected one, whatever comes by.
+        m_backend->resetView();
+        m_now += ViewEase::kDuration;
+        m_item->advance();
+        m_item->setPointer({100, 300});
+        QCOMPARE(m_item->scene().trace->curve, 0);
+        m_backend->pan(0, 188);
+        ease(0);
+        QCOMPARE(m_item->functionAt({100, 300}), 1);
+        m_item->setPointer({100, 301});
+        QCOMPARE(m_item->scene().trace->curve, 1);
+    }
+
+    void theReadOutFollowsItsFunctionInTheList() {
+        create({"0", "3", "-3"});
+        m_backend->select(0);
+        m_item->setTracing(true);
+        m_item->setPointer({100, 110});
+        QCOMPARE(m_item->scene().trace->curve, 1);
+        m_backend->pan(0, 60);
+        m_now += ViewEase::kDuration;
+        m_item->advance();
+        QCOMPARE(m_item->scene().trace->curve, 1);
+        m_backend->removeFunction(0);
+        const PlotScene scene = m_item->scene();
+        QCOMPARE(scene.trace->curve, 0);
+        QCOMPARE(scene.curves.at(0).function(0), 3.);
+        // Gone itself, there is only what the pointer is on, or the selected one.
+        m_backend->removeFunction(0);
+        QCOMPARE(m_item->scene().trace->curve, 0);
+        QCOMPARE(m_item->scene().curves.at(0).function(0), -3.);
+    }
+
+    void nothingJumpsToAnotherCurveWithAnimationsOff() {
+        const QString hyprctl = m_dir->filePath("hyprctl");
+        QVERIFY(write(hyprctl, "#!/bin/bash\nprintf '{\"int\": 0}\\n\\n\\n{\"bool\": false}\\n'\n"));
+        QFile::setPermissions(hyprctl, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        m_theme.reset(new Theme(m_dir->path(), nullptr, hyprctl));
+        QTRY_VERIFY(!m_theme->animations());
+        create({"0", "3"});
+        m_item->setTracing(true);
+        m_item->setPointer({100, 110});
+        QCOMPARE(m_item->scene().trace->curve, 1);
+        m_backend->pan(0, -90);
+        QCOMPARE(m_item->functionAt({100, 110}), 0);
+        QCOMPARE(m_item->scene().trace->curve, 1);
+    }
+
+    void theReadOutStaysOnWhatIsDragged() {
+        open({"100x", "3"});
+        // Beside a steep curve, and farther at once than it reaches.
+        const QPoint at = scenePoint(m_backend->view().toPixel({0, 5}, plot()->size())) + QPoint(5, 0);
+        QTest::mouseMove(m_window, at);
+        QCOMPARE(plot()->scene().trace->curve, 0);
+        const double x = plot()->scene().trace->x;
+        QTest::mousePress(m_window, Qt::LeftButton, {}, at);
+        for (int by : {40, 90, 20}) {
+            QTest::mouseMove(m_window, at + QPoint(by, 0));
+            QCOMPARE(plot()->scene().trace->curve, 0);
+            QVERIFY(near(plot()->scene().trace->x, x, 1e-3));
+        }
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, at + QPoint(20, 0));
+    }
+
+    void theReadOutHidesUntilThePointerMoves() {
+        create({"0"});
+        m_item->setTracing(true);
+        m_item->setPointer({100, 200});
+        QVERIFY(m_item->scene().trace);
+        m_item->hideTrace();
+        QVERIFY(!m_item->scene().trace);
+        m_backend->pan(10, 10);
+        m_item->setPointer({100, 200});
+        QVERIFY(!m_item->scene().trace);
+        m_item->setPointer({101, 200});
+        QVERIFY(m_item->scene().trace);
+    }
+
+    void onlyRoundingReadsAsZero() {
+        const auto read = [](const std::function<double(double)> &function, double x, double top = 9.7) {
+            PlotScene scene;
+            scene.style = PlotStyle::dark();
+            scene.locale = QLocale(QLocale::English, QLocale::UnitedStates);
+            // Off the whole pixels, where the box would round to either side.
+            scene.view = {-10.3, 10, -1.03 * top, top};
+            scene.curves = {{function, Qt::red}};
+            scene.trace = PlotTrace{0, x};
+            return renderPlot(kSize.toSize(), scene);
+        };
+        // What a pixel's x misses a round one by never shows, in x or in y.
+        const auto parabola = [](double x) { return x * x - 4; };
+        QCOMPARE(read(parabola, std::nextafter(2., 3.)), read(parabola, 2));
+        const auto line = [](double x) { return x; };
+        QCOMPARE(read(line, 1.7e-15), read(line, 0));
+        // A value that is small in earnest does.
+        const auto falling = [](double x) { return std::exp(x) / 1e3; };
+        QVERIFY(read(falling, -9, 1e4) != read([](double) { return 0.; }, -9, 1e4));
+        // To look at, as in the window's own tests.
+        if (const QString looks = qEnvironmentVariable("OMAPLOT_LOOKS"); !looks.isEmpty())
+            read([](double x) { return std::exp(x); }, -4.341, 12000).save(looks + "/tiny.png");
     }
 
 private:

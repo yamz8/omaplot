@@ -4,6 +4,7 @@
 
 #include <QAbstractAnimation>
 #include <QElapsedTimer>
+#include <QPersistentModelIndex>
 #include <functional>
 #include <optional>
 
@@ -36,7 +37,8 @@ class GraphItem : public QQuickPaintedItem {
     // Marks the curve the pointer is on, or else the selected function where it
     // passes the pointer. The pointer's place in pixels, so the mark stays with it
     // while the view moves, and in one piece: the new x with the old y is a place
-    // the pointer never was, perhaps on another curve.
+    // the pointer never was, perhaps on another curve. Only a pointer that moves
+    // chooses a curve: when the view moves instead, the same one is read on.
     Q_PROPERTY(bool tracing READ tracing WRITE setTracing NOTIFY traceChanged)
     Q_PROPERTY(QPointF pointer READ pointer WRITE setPointer NOTIFY traceChanged)
 
@@ -54,13 +56,15 @@ public:
     PlotView shownView() const;
     // The row of the function whose curve is drawn here, or -1.
     Q_INVOKABLE int functionAt(const QPointF &point) const;
+    // Takes the mark away until the pointer next moves.
+    Q_INVOKABLE void hideTrace();
 
     // Tests bring their own milliseconds, and call advance() to draw a frame.
     void setClock(std::function<qint64()> clock) { m_clock = std::move(clock); }
     void advance();
 
     // backend's scene as shown right now, with the trace, as paint() draws it.
-    PlotScene scene() const;
+    PlotScene scene();
     void paint(QPainter *painter) override;
 
 signals:
@@ -74,13 +78,23 @@ protected:
 private:
     void tellPixelRatio();
     void followView(bool eased);
-    void refresh();
+    void updateReading();
     QList<CurveHit> hitsAt(const QPointF &point, double reach) const;
 
     Backend *m_backend = nullptr;
     bool m_tracing = false;
     QPointF m_pointer;
-    std::optional<CurveHit> m_near; // the curve the pointer is on
+    bool m_traceHidden = false;
+
+    // The curve the pointer is on, and where along the graph it is read, in
+    // pixels. Without one it is the selected function, at the pointer.
+    struct Reading {
+        QPersistentModelIndex function; // follows it when others come and go
+        double x = 0;
+    };
+    std::optional<Reading> m_reading;
+    bool m_pointerMoved = false;
+    bool m_viewHandled = false;
 
     PlotView m_shown;
     ViewEase m_ease;

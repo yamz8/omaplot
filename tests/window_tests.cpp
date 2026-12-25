@@ -981,6 +981,50 @@ private slots:
         QTRY_VERIFY(!graph->scene().trace);
     }
 
+    void theReadOutIsAwayWhileTyping() {
+        open({"x / 2"});
+        auto *graph = qobject_cast<GraphItem *>(item("graphItem"));
+        const QPoint at = center(graph) + QPoint(100, 60);
+        const auto move = [&](int by) { QTest::mouseMove(m_window, at + QPoint(by, 0)); };
+        const auto read = [&] { return graph->scene().trace.has_value(); };
+        move(0);
+        QVERIFY(read());
+        key(Qt::Key_Return);
+        QVERIFY(typing());
+        QVERIFY(!read());
+        type("+1");
+        QVERIFY(!read());
+        look("typing-parked");
+        // The mouse asks for it, and typing on sends it away again.
+        move(1);
+        QVERIFY(typing());
+        QVERIFY(read());
+        type("+1");
+        QVERIFY(!read());
+        // Help in between is no move of the mouse.
+        key(Qt::Key_F1);
+        QTest::qWait(50);
+        key(Qt::Key_F1);
+        QTest::qWait(50);
+        QVERIFY(typing());
+        QVERIFY(!read());
+        // Neither is the end of typing.
+        key(Qt::Key_Return);
+        QVERIFY(!typing());
+        QVERIFY(!read());
+        move(2);
+        QVERIFY(read());
+        // A new function, and from one field to another.
+        key(Qt::Key_Space);
+        QVERIFY(!read());
+        type("x");
+        move(3);
+        QVERIFY(read());
+        key(Qt::Key_Up);
+        QVERIFY(typing());
+        QVERIFY(!read());
+    }
+
     void exportReachesThePicker() {
         open({"x"});
         click(item("exportButton"));

@@ -7,6 +7,13 @@ Item {
 
     signal pressed
 
+    // Clears the read-out off the curves until the pointer moves again.
+    function hideReadOut() {
+        // qmllint disable
+        plot.hideTrace()
+        // qmllint enable
+    }
+
     // The type is registered from C++ at run time, where qmllint can't see it.
     // qmllint disable
     GraphItem {

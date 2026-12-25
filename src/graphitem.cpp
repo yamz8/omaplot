@@ -14,20 +14,21 @@ void GraphItem::setBackend(Backend *backend) {
     if (m_backend)
         disconnect(m_backend, nullptr, this, nullptr);
     m_backend = backend;
-    m_near.reset();
+    m_reading.reset();
+    m_pointerMoved = true;
     m_ease.stop();
     m_ticker.stop();
     if (m_backend) {
         m_shown = m_backend->view();
         connect(m_backend, &Backend::viewChanged, this, &GraphItem::followView);
-        connect(m_backend, &Backend::graphChanged, this, &GraphItem::refresh);
+        connect(m_backend, &Backend::graphChanged, this, [this] { update(); });
         // QML owns this item and not the backend, so either can go first.
         connect(m_backend, &QObject::destroyed, this, [this] { m_backend = nullptr; });
         m_backend->setGraphSize(size());
         tellPixelRatio();
     }
     emit backendChanged();
-    refresh();
+    update();
 }
 
 void GraphItem::setTracing(bool tracing) {
@@ -35,16 +36,23 @@ void GraphItem::setTracing(bool tracing) {
         return;
     m_tracing = tracing;
     emit traceChanged();
-    refresh();
+    update();
 }
 
 void GraphItem::setPointer(const QPointF &pointer) {
     if (pointer == m_pointer)
         return;
     m_pointer = pointer;
+    m_pointerMoved = true;
+    m_traceHidden = false;
     emit traceChanged();
     if (m_tracing)
-        refresh();
+        update();
+}
+
+void GraphItem::hideTrace() {
+    m_traceHidden = true;
+    update();
 }
 
 // ---- Moving to a new view
@@ -64,6 +72,8 @@ void GraphItem::followView(bool eased) {
     } else {
         m_shown = target;
     }
+    if (!eased)
+        m_viewHandled = true;
 }
 
 // Goes by the time that has passed, so a graph that is slow to paint skips
@@ -77,7 +87,7 @@ void GraphItem::advance() {
         m_ease.stop();
         m_ticker.stop();
     }
-    refresh();
+    update();
 }
 
 // ---- The curve under the pointer
@@ -104,23 +114,37 @@ int GraphItem::functionAt(const QPointF &point) const {
     return hit ? hit->row : -1;
 }
 
-// Something on screen has changed, and with it perhaps what is under the pointer.
-void GraphItem::refresh() {
-    if (m_tracing && m_backend)
-        m_near = steadyCurve(hitsAt(m_pointer, kCurveHold), m_backend->selected(), m_near ? m_near->row : -1);
-    else
-        m_near.reset();
-    update();
+// Waits until the graph is drawn, because a drag moves the pointer first and the
+// view after it: in between, the curve that is held seems to have been left.
+void GraphItem::updateReading() {
+    if (!m_tracing || !m_backend)
+        return;
+    const int row = m_reading ? m_reading->function.row() : -1;
+    const bool gone = m_reading && m_backend->curveOf(row) < 0;
+    if (m_pointerMoved || gone) {
+        // On a curve the mark goes to its nearest point. Straight above or below
+        // the pointer it would be far away on a steep one, or not there at all.
+        const auto hit = steadyCurve(hitsAt(m_pointer, kCurveHold), m_backend->selected(), row);
+        m_reading.reset();
+        if (hit)
+            m_reading = Reading{m_backend->functions()->index(hit->row), hit->x};
+    } else if (m_reading && m_viewHandled) {
+        // A wheel turned over a curve moves the nearest point a little.
+        m_reading->x = m_pointer.x();
+        for (const CurveHit &hit : hitsAt(m_pointer, kCurveHold))
+            if (hit.row == row)
+                m_reading->x = hit.x;
+    }
+    m_pointerMoved = m_viewHandled = false;
 }
 
-PlotScene GraphItem::scene() const {
+PlotScene GraphItem::scene() {
+    updateReading();
     PlotScene scene = m_backend->scene();
     scene.view = shownView();
-    // On a curve the mark goes to its nearest point. Straight above or below the
-    // pointer it would be far away on a steep one, or not there at all.
-    const int curve = m_near ? m_backend->curveOf(m_near->row) : m_backend->selectedCurve();
-    if (m_tracing && curve >= 0)
-        scene.trace = PlotTrace{curve, scene.view.toValue({m_near ? m_near->x : m_pointer.x(), 0}, size()).x()};
+    const int curve = m_reading ? m_backend->curveOf(m_reading->function.row()) : m_backend->selectedCurve();
+    if (m_tracing && !m_traceHidden && curve >= 0)
+        scene.trace = PlotTrace{curve, scene.view.toValue({m_reading ? m_reading->x : m_pointer.x(), 0}, size()).x()};
     return scene;
 }
 
