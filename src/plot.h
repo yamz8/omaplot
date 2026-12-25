@@ -124,7 +124,7 @@ QList<QPolygonF> sampleCurve(const std::function<double(double)> &function, cons
 struct PlotTicks {
     double step = 0; // between major ticks: 1, 2, or 5 times a power of ten
     QList<double> major;
-    QList<double> minor; // the ones between, without the major ones
+    QList<double> minor; // halfway between two major ones
 };
 
 // Major ticks as near to spacing pixels apart as 1-2-5 steps allow.

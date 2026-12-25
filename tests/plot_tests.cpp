@@ -122,8 +122,8 @@ void PlotTests::ticksAreExactAndCoverTheRange() {
     const PlotTicks ticks = plotTicks(-.25, .4, 650);
     QCOMPARE(ticks.major, QList<double>({-.2, -.1, 0, .1, .2, .3, .4}));
     QVERIFY(!std::signbit(ticks.major.at(2)));
-    QVERIFY(ticks.minor.contains(.02));
-    QVERIFY(ticks.minor.contains(-.24));
+    QVERIFY(ticks.minor.contains(.05));
+    QVERIFY(ticks.minor.contains(-.25));
     for (double tick : ticks.major)
         QVERIFY(!ticks.minor.contains(tick));
     // Whatever the zoom, lines are neither crowded nor sparse.

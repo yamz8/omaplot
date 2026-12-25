@@ -914,8 +914,10 @@ void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, c
 
 // ---- PlotStyle
 
-QColor PlotStyle::minorGrid() const { return blend(background, foreground, .05); }
-QColor PlotStyle::majorGrid() const { return blend(background, foreground, .13); }
+// The grid is only there to read a value by, so it stays well behind the axes,
+// and those behind the curves.
+QColor PlotStyle::minorGrid() const { return blend(background, foreground, .04); }
+QColor PlotStyle::majorGrid() const { return blend(background, foreground, .10); }
 QColor PlotStyle::axis() const { return blend(background, foreground, .45); }
 QColor PlotStyle::label() const { return blend(background, foreground, .7); }
 
@@ -1050,13 +1052,14 @@ PlotTicks plotTicks(double min, double max, double pixels, double spacing) {
     auto multiple = [&](double count) { return exponent < 0 ? count / power : count * power; };
     ticks.step = multiple(mantissa);
 
-    const int parts = mantissa == 2 ? 4 : 5;
-    const double first = std::ceil(min / ticks.step * parts - 1e-6), last = std::floor(max / ticks.step * parts + 1e-6);
+    // One line halfway between two numbers is enough to read a value by. More of
+    // them turn into a mesh that the curves have to compete with.
+    const double first = std::ceil(min / ticks.step * 2 - 1e-6), last = std::floor(max / ticks.step * 2 + 1e-6);
     for (double i = first; i <= last && last - first < 1e5; ++i) {
-        if (std::fmod(i, parts) == 0)
-            ticks.major.append(multiple(i / parts * mantissa) + 0.); // adding zero turns -0 into 0
+        if (std::fmod(i, 2) == 0)
+            ticks.major.append(multiple(i / 2 * mantissa) + 0.); // adding zero turns -0 into 0
         else
-            ticks.minor.append(multiple(i * mantissa / parts));
+            ticks.minor.append(multiple(i / 2 * mantissa));
     }
     return ticks;
 }
