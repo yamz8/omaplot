@@ -154,12 +154,12 @@ PlotScene Backend::scene() const {
     return scene;
 }
 
-int Backend::selectedCurve() const {
+int Backend::curveOf(int function) const {
     int curve = 0;
     const auto &functions = m_functions.functions();
     for (int row = 0; row < functions.size(); ++row) {
         const bool drawn = functions.at(row).visible && functions.at(row).expression.isValid();
-        if (row == m_selected)
+        if (row == function)
             return drawn ? curve : -1;
         curve += drawn;
     }
@@ -178,36 +178,46 @@ void Backend::setGraphSize(const QSizeF &size) {
         m_view = m_baseView = PlotView::initial(size);
         m_baseSize = size;
     }
-    emit viewChanged();
+    emit viewChanged(false);
     emit graphChanged();
 }
 
 void Backend::settleView() { m_viewSettled = true; }
 
-void Backend::setView(const PlotView &view) {
+void Backend::setView(const PlotView &view, Motion motion) {
     if (view == m_view)
         return;
     m_view = m_baseView = view;
     m_baseSize = m_size;
     markChanged();
-    emit viewChanged();
+    emit viewChanged(motion == Motion::Eased && m_theme->animations());
     emit graphChanged();
 }
 
-void Backend::pan(qreal dx, qreal dy) {
+void Backend::moveBy(const QPointF &pixels, Motion motion) {
     if (m_size.isEmpty())
         return;
     m_viewMoved = true;
-    setView(m_view.panned({dx, dy}, m_size));
+    setView(m_view.panned(pixels, m_size), motion);
 }
 
-void Backend::zoom(qreal factor) { zoomAt(factor, m_size.width() / 2, m_size.height() / 2); }
-
-void Backend::zoomAt(qreal factor, qreal x, qreal y, bool horizontal, bool vertical) {
+void Backend::zoomAbout(const QPointF &anchor, qreal factor, bool horizontal, bool vertical, Motion motion) {
     if (m_size.isEmpty())
         return;
     m_viewMoved = true;
-    setView(m_view.zoomed(factor, {x, y}, m_size, horizontal, vertical));
+    setView(m_view.zoomed(factor, anchor, m_size, horizontal, vertical), motion);
+}
+
+void Backend::drag(qreal dx, qreal dy) { moveBy({dx, dy}, Motion::Immediate); }
+
+void Backend::zoomAt(qreal factor, qreal x, qreal y, bool horizontal, bool vertical) {
+    zoomAbout({x, y}, factor, horizontal, vertical, Motion::Immediate);
+}
+
+void Backend::pan(qreal dx, qreal dy) { moveBy({dx, dy}, Motion::Eased); }
+
+void Backend::zoom(qreal factor) {
+    zoomAbout({m_size.width() / 2, m_size.height() / 2}, factor, true, true, Motion::Eased);
 }
 
 void Backend::fitFunctions() {
@@ -221,14 +231,14 @@ void Backend::fitFunctions() {
     if (fitted == m_view)
         return;
     m_viewMoved = true;
-    setView(fitted);
+    setView(fitted, Motion::Eased);
 }
 
 void Backend::resetView() {
     if (m_size.isEmpty())
         return;
     m_viewMoved = false;
-    setView(PlotView::initial(m_size));
+    setView(PlotView::initial(m_size), Motion::Eased);
 }
 
 // ---- Export

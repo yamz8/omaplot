@@ -58,8 +58,11 @@ public:
 
     // What the graph shows right now, without a trace.
     PlotScene scene() const;
-    // The selected function's place in scene().curves, or -1 if it isn't drawn.
-    int selectedCurve() const;
+    // A function's place in scene().curves, or -1 if it isn't drawn.
+    int curveOf(int function) const;
+    int selectedCurve() const { return curveOf(m_selected); }
+    // Where the view is, or is on its way to: a change takes effect here at once,
+    // and only the picture may take a moment to arrive.
     const PlotView &view() const { return m_view; }
     QSizeF graphSize() const { return m_size; }
 
@@ -69,9 +72,13 @@ public:
     // Until this is called the first view follows the size, because a tiling
     // window gets its real size only after it has opened.
     Q_INVOKABLE void settleView();
+    // For the hand on the graph, by mouse, wheel or touchpad. The picture stays
+    // glued to it, so these show at once.
+    Q_INVOKABLE void drag(qreal dx, qreal dy);
+    Q_INVOKABLE void zoomAt(qreal factor, qreal x, qreal y, bool horizontal = true, bool vertical = true);
+    // For the keys, whose jumps are eased.
     Q_INVOKABLE void pan(qreal dx, qreal dy);
     Q_INVOKABLE void zoom(qreal factor);
-    Q_INVOKABLE void zoomAt(qreal factor, qreal x, qreal y, bool horizontal = true, bool vertical = true);
     // Shows the drawn functions' heights over the x range in view. Does nothing
     // when there are none.
     Q_INVOKABLE void fitFunctions();
@@ -90,7 +97,9 @@ public slots:
 signals:
     void selectedChanged();
     void styleChanged();
-    void viewChanged();
+    // Eased when the picture should glide to the new view rather than jump. Never
+    // when the user has turned animations off.
+    void viewChanged(bool eased);
     void messageChanged();
     // Anything that makes scene() look different.
     void graphChanged();
@@ -108,7 +117,10 @@ private:
     void load();
     void markChanged();
     void updateStyle();
-    void setView(const PlotView &view);
+    enum class Motion { Immediate, Eased };
+    void setView(const PlotView &view, Motion motion);
+    void moveBy(const QPointF &pixels, Motion motion);
+    void zoomAbout(const QPointF &anchor, qreal factor, bool horizontal, bool vertical, Motion motion);
     void writeImage(const QUrl &url);
     void show(const Notice &notice);
 

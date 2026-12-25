@@ -10,30 +10,47 @@ Item {
     // The type is registered from C++ at run time, where qmllint can't see it.
     // qmllint disable
     GraphItem {
+        id: plot
         objectName: "graphItem"
         anchors.fill: parent
         source: backend
-        tracing: pointer.containsMouse
-        traceX: pointer.mouseX
+        tracing: mouse.containsMouse
+        pointer: Qt.point(mouse.mouseX, mouse.mouseY)
     }
     // qmllint enable
 
     MouseArea {
-        id: pointer
+        id: mouse
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: pressed ? Qt.ClosedHandCursor : Qt.ArrowCursor
 
         property point last
-        onPressed: mouse => {
-            last = Qt.point(mouse.x, mouse.y)
+        // A hand moves the mouse a little as it clicks. Once it has moved more than
+        // that the graph catches up, so it is still held where it was pressed.
+        readonly property int slack: 4
+        property bool dragged: false
+        onPressed: event => {
+            last = Qt.point(event.x, event.y)
+            dragged = false
             graph.pressed()
         }
-        onPositionChanged: mouse => {
-            if (!pointer.pressed)
+        onPositionChanged: event => {
+            if (!pressed)
                 return
-            backend.pan(mouse.x - last.x, mouse.y - last.y)
-            last = Qt.point(mouse.x, mouse.y)
+            const dx = event.x - last.x, dy = event.y - last.y
+            if (!dragged && Math.hypot(dx, dy) < slack)
+                return
+            dragged = true
+            backend.drag(dx, dy)
+            last = Qt.point(event.x, event.y)
+        }
+        onClicked: event => {
+            // qmllint disable
+            const row = dragged ? -1 : plot.functionAt(Qt.point(event.x, event.y))
+            // qmllint enable
+            if (row >= 0)
+                backend.selected = row
         }
         onWheel: wheel => {
             const angle = wheel.angleDelta
@@ -42,7 +59,7 @@ Item {
             if (!held && Math.abs(angle.x) > Math.abs(angle.y)) {
                 // As far as the fingers went, or as an arrow key for each notch
                 // of a wheel that doesn't say how far that is.
-                backend.pan(wheel.pixelDelta.x || angle.x * 50 / 120, 0)
+                backend.drag(wheel.pixelDelta.x || angle.x * 50 / 120, 0)
                 return
             }
             // Qt leaves the direction alone when Shift or Ctrl is held, but some
