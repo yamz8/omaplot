@@ -18,6 +18,7 @@ Item {
     signal abandoned
     signal finished
     signal moved(int by)
+    signal tabbed(int by)
     signal removed
 
     readonly property color curveColor: backend.curveColors[model.colorIndex % backend.curveColors.length]
@@ -117,7 +118,9 @@ Item {
                 bottomPadding: 7
                 leftPadding: 8
                 rightPadding: 8
-                color: Qt.alpha(theme.foreground, row.model.visible || activeFocus ? 1 : 0.6)
+                readonly property color textColor: Qt.alpha(theme.foreground, row.model.visible || activeFocus ? 1 : 0.6)
+                // At rest, the label below shows the text instead.
+                color: focus ? textColor : "transparent"
                 selectionColor: theme.accent
                 selectedTextColor: theme.accentForeground
                 Accessible.name: qsTr("Function")
@@ -141,7 +144,20 @@ Item {
 
                 // focus, unlike activeFocus, outlives the help opening over the
                 // window, after which the cursor comes back.
-                onFocusChanged: if (!focus) row.abandoned()
+                onFocusChanged: {
+                    // Later, because the list takes the focus away and gives it
+                    // back when a row above goes, and the cursor stays put.
+                    Qt.callLater(rest)
+                    if (!focus)
+                        row.abandoned()
+                }
+                onTextChanged: Qt.callLater(rest)
+                // Scrolls a long text back to its start, so that a click lands on
+                // the character the label shows there.
+                function rest() {
+                    if (!focus)
+                        cursorPosition = 0
+                }
                 onActiveFocusChanged: if (activeFocus) row.entered()
 
                 Keys.onReturnPressed: row.finished()
@@ -149,20 +165,31 @@ Item {
                 Keys.onEscapePressed: row.finished()
                 Keys.onUpPressed: row.moved(-1)
                 Keys.onDownPressed: row.moved(1)
-                Keys.onBacktabPressed: row.moved(-1)
-                Keys.onTabPressed: row.moved(1)
+                Keys.onBacktabPressed: row.tabbed(-1)
+                Keys.onTabPressed: row.tabbed(1)
+                // The field knows only Ctrl+Shift+Z.
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Y && event.modifiers === Qt.ControlModifier) {
+                        field.redo()
+                        event.accepted = true
+                    }
+                }
 
+                // An example while there is nothing to show, and at rest the text
+                // itself: a field can't say that a long one goes on.
                 Label {
+                    objectName: "resting"
                     anchors.fill: parent
                     leftPadding: field.leftPadding
                     rightPadding: field.rightPadding
                     horizontalAlignment: Text.AlignLeft
                     verticalAlignment: Text.AlignVCenter
-                    visible: field.length === 0 && field.preeditText === ""
-                    text: qsTr("Such as %1").arg("x^2 - 3")
+                    visible: !field.focus || (field.length === 0 && field.preeditText === "")
+                    text: field.length > 0 ? field.text : qsTr("Such as %1").arg("x^2 - 3")
+                    textFormat: Text.PlainText
                     font: field.font
                     elide: Text.ElideRight
-                    color: Qt.alpha(theme.foreground, 0.5)
+                    color: field.length > 0 ? field.textColor : Qt.alpha(theme.foreground, 0.5)
                 }
             }
 

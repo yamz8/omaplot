@@ -36,8 +36,21 @@ Item {
             last = Qt.point(mouse.x, mouse.y)
         }
         onWheel: wheel => {
-            // Some mice turn a wheel held with a modifier into a sideways one.
-            const turned = wheel.angleDelta.y || wheel.angleDelta.x
+            const angle = wheel.angleDelta
+            const held = wheel.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)
+            // Fingers never move quite straight, so the larger direction counts.
+            if (!held && Math.abs(angle.x) > Math.abs(angle.y)) {
+                // As far as the fingers went, or as an arrow key for each notch
+                // of a wheel that doesn't say how far that is.
+                backend.pan(wheel.pixelDelta.x || angle.x * 50 / 120, 0)
+                return
+            }
+            // Qt leaves the direction alone when Shift or Ctrl is held, but some
+            // mice turn it sideways themselves, so then either one zooms.
+            const turned = angle.y || (held ? angle.x : 0)
+            // A touchpad also reports that the fingers came down or let go.
+            if (!turned)
+                return
             const across = !(wheel.modifiers & Qt.ControlModifier)
             const upright = !(wheel.modifiers & Qt.ShiftModifier)
             // Both keys together ask for nothing in particular.

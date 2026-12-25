@@ -6,6 +6,7 @@
         <file alias="Help.qml">Help.qml</file>
         <file alias="Notice.qml">Notice.qml</file>
         <file alias="QuietButton.qml">QuietButton.qml</file>
+        <file alias="ThinScrollBar.qml">ThinScrollBar.qml</file>
         <file alias="omaplot.svg">../share/omaplot.svg</file>
         <file alias="skill.md">skill.md</file>
         <file alias="i18n/en.json">i18n/en.json</file>

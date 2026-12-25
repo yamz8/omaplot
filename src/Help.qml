@@ -71,9 +71,8 @@ Popup {
         clip: true
         contentHeight: grid.implicitHeight + 48
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {
-            policy: flick.contentHeight > flick.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-        }
+        // Clear of the border, in the margin beside the text.
+        ScrollBar.vertical: ThinScrollBar { padding: 4 }
 
         // A popup is not an Item and doesn't inherit the window's mirroring,
         // so its content opts in.
@@ -90,6 +89,10 @@ Popup {
         Keys.onPressed: event => {
             if (event.key === Qt.Key_F1 || event.key === Qt.Key_Question) {
                 help.close()
+                event.accepted = true
+            } else if (event.key === Qt.Key_E && event.modifiers & Qt.ControlModifier) {
+                help.close()
+                backend.exportImage()
                 event.accepted = true
             } else if (event.key === Qt.Key_Q && event.modifiers & Qt.ControlModifier) {
                 Qt.quit()
@@ -126,13 +129,13 @@ Popup {
                         { keys: "Delete  Backspace", action: qsTr("Remove the selected function") },
                         { keys: "\u2190  \u2192  \u2191  \u2193", action: qsTr("Move the graph") },
                         { keys: "+  \u2212", action: qsTr("Zoom in or out") },
-                        { keys: "F", action: qsTr("Fit the view to the functions") },
+                        { keys: "F", action: qsTr("Fit the y axis to the functions") },
                         { keys: "0  Home", action: qsTr("Reset the view") },
                         { keys: "E", action: qsTr("Export image") },
                         { keys: "Ctrl+Z", action: qsTr("Undo") },
-                        { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },
+                        { keys: "Ctrl+Shift+Z  Ctrl+Y", action: qsTr("Redo") },
                         { keys: "?", action: qsTr("Show or hide the shortcuts") },
-                        { keys: "Esc", action: qsTr("Dismiss a message") },
+                        { keys: "Esc", action: qsTr("Close help or a message") },
                         { keys: "Q", action: qsTr("Quit") }
                     ]
                 }

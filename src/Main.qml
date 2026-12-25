@@ -59,7 +59,9 @@ ApplicationWindow {
     function followSelection() {
         list.forceLayout()
         list.currentIndex = backend.selected
+        reveal()
     }
+    // Scrolls to the whole selected row, with the error below it.
     function reveal() {
         list.forceLayout()
         list.positionViewAtIndex(backend.selected, ListView.Contain)
@@ -82,7 +84,7 @@ ApplicationWindow {
     Shortcut { enabled: win.onGraph; sequences: ["0", "Home"]; onActivated: backend.resetView() }
     Shortcut { enabled: win.onGraph; sequence: "E"; autoRepeat: false; onActivated: backend.exportImage() }
     Shortcut { enabled: win.onGraph; sequences: [StandardKey.Undo]; onActivated: backend.functions.undo() }
-    Shortcut { enabled: win.onGraph; sequences: [StandardKey.Redo]; onActivated: backend.functions.redo() }
+    Shortcut { enabled: win.onGraph; sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; onActivated: backend.functions.redo() }
     Shortcut { enabled: win.onGraph && backend.message !== ""; sequence: "Escape"; onActivated: backend.dismissMessage() }
     Shortcut { enabled: win.onGraph; sequence: "Q"; onActivated: Qt.quit() }
     Shortcut { enabled: !win.typing; sequence: "?"; autoRepeat: false; onActivated: help.toggle() }
@@ -91,6 +93,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+E"; autoRepeat: false; onActivated: backend.exportImage() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
 
+    // A function given on the command line is selected before the list is there.
+    Component.onCompleted: followSelection()
     Connections {
         target: backend
         function onSelectedChanged() { win.followSelection() }
@@ -137,70 +141,85 @@ ApplicationWindow {
                     anchors.fill: parent
                     spacing: 0
 
-                    ListView {
-                        id: list
-                        objectName: "list"
+                    Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.margins: 8
-                        clip: true
-                        spacing: 2
-                        boundsBehavior: Flickable.StopAtBounds
-                        highlightMoveDuration: 0
-                        keyNavigationEnabled: false
-                        activeFocusOnTab: false
-                        model: backend.functions
-                        ScrollBar.vertical: ScrollBar {}
 
-                        delegate: FunctionRow {
-                            width: ListView.view.width
-                            selected: index === backend.selected
-                            // Its error is no use below the end of the list.
-                            onHeightChanged: if (selected) Qt.callLater(win.reveal)
-                            onChosen: { win.finish(); backend.selected = index }
-                            onEntered: backend.selected = index
-                            onAbandoned: { backend.functions.endEdit(); Qt.callLater(win.sweep) }
-                            onFinished: win.finish()
-                            onMoved: by => win.edit(index + by)
-                            onRemoved: win.remove(index)
-                        }
-                        footer: Item {
-                            width: ListView.view.width
-                            height: addButton.height + 4
-
-                            QuietButton {
-                                id: addButton
-                                objectName: "addButton"
-                                y: 4
-                                width: parent.width
-                                text: "+  " + qsTr("Add a function")
-                                // In a field, Space is a space.
-                                key: win.typing ? "" : "Space"
-                                onClicked: win.add()
+                        ListView {
+                            id: list
+                            objectName: "list"
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            clip: true
+                            spacing: 2
+                            boundsBehavior: Flickable.StopAtBounds
+                            highlightMoveDuration: 0
+                            keyNavigationEnabled: false
+                            activeFocusOnTab: false
+                            model: backend.functions
+                            // A smaller window leaves less of the list in view.
+                            onHeightChanged: Qt.callLater(win.reveal)
+                            // In the margin, off the rows and their buttons.
+                            ScrollBar.vertical: ThinScrollBar {
+                                objectName: "listScrollBar"
+                                parent: list.parent
+                                anchors.top: list.top
+                                anchors.bottom: list.bottom
+                                anchors.left: list.right
                             }
-                        }
 
-                        ColumnLayout {
-                            objectName: "invitation"
-                            anchors.centerIn: parent
-                            width: parent.width - 32
-                            visible: list.count === 0
-                            spacing: 8
-
-                            Label {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.Wrap
-                                text: qsTr("Press Space to add a function")
-                                font.pixelSize: 16
+                            delegate: FunctionRow {
+                                width: ListView.view.width
+                                selected: index === backend.selected
+                                // Its error is no use below the end of the list.
+                                onHeightChanged: if (selected) Qt.callLater(win.reveal)
+                                onChosen: { win.finish(); backend.selected = index }
+                                onEntered: backend.selected = index
+                                onAbandoned: { backend.functions.endEdit(); Qt.callLater(win.sweep) }
+                                onFinished: win.finish()
+                                onMoved: by => win.edit(index + by)
+                                // Around the ends, as Tab does on the graph.
+                                onTabbed: by => win.edit((index + by + list.count) % list.count)
+                                onRemoved: win.remove(index)
                             }
-                            Label {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.Wrap
-                                text: qsTr("Such as %1 or %2").arg("sin(x) / x").arg("x^2 - 3")
-                                font.pixelSize: 14
-                                color: Qt.alpha(theme.foreground, 0.7)
+                            footer: Item {
+                                width: ListView.view.width
+                                height: addButton.height + 4
+
+                                QuietButton {
+                                    id: addButton
+                                    objectName: "addButton"
+                                    y: 4
+                                    width: parent.width
+                                    text: "+  " + qsTr("Add a function")
+                                    // In a field, Space is a space.
+                                    key: win.typing ? "" : "Space"
+                                    onClicked: win.add()
+                                }
+                            }
+
+                            ColumnLayout {
+                                objectName: "invitation"
+                                anchors.centerIn: parent
+                                width: parent.width - 32
+                                visible: list.count === 0
+                                spacing: 8
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Press Space to add a function")
+                                    font.pixelSize: 16
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Such as %1 or %2").arg("sin(x) / x").arg("x^2 - 3")
+                                    font.pixelSize: 14
+                                    color: Qt.alpha(theme.foreground, 0.7)
+                                }
                             }
                         }
                     }

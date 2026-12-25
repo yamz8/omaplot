@@ -401,12 +401,7 @@ private slots:
         for (int i = 1; i <= 40; ++i)
             many << QString("x + %1").arg(i);
         open(many);
-        auto *list = item("list");
-        const auto seen = [&] {
-            auto *current = list->property("currentItem").value<QQuickItem *>();
-            const QRectF at = current->mapRectToItem(list, QRectF({}, current->size()));
-            return at.top() >= -1 && at.bottom() <= list->height() + 1;
-        };
+        const auto seen = [this] { return selectedRowSeen(); };
         QTRY_VERIFY(seen());
         key(Qt::Key_Tab);
         QCOMPARE(m_backend->selected(), 0);
@@ -422,6 +417,183 @@ private slots:
         QTRY_VERIFY(items("error").last()->isVisible());
         QTRY_VERIFY(seen());
         look("long-list");
+    }
+
+    void anErrorIsSeenInTheSmallestWindow() {
+        QStringList many;
+        for (int i = 1; i <= 7; ++i)
+            many << QString("x + %1").arg(i);
+        open(many << "verylongnamethatisunknown(x) + 1");
+        QTRY_VERIFY(selectedRowSeen());
+        // The window shrinks around it.
+        m_window->resize(640, 460);
+        QTRY_VERIFY(item("list")->height() < 340);
+        QTRY_VERIFY(selectedRowSeen());
+        QVERIFY(items("error").last()->isVisible());
+        // It is selected from elsewhere.
+        key(Qt::Key_Tab);
+        QCOMPARE(m_backend->selected(), 0);
+        QTRY_VERIFY(selectedRowSeen());
+        QTest::keyClick(m_window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(m_backend->selected(), 7);
+        QTRY_VERIFY(selectedRowSeen());
+        look("small-error");
+        // The error goes and comes back.
+        key(Qt::Key_Return);
+        QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+        type("x");
+        QTRY_VERIFY(!items("error").last()->isVisible());
+        QTRY_VERIFY(selectedRowSeen());
+        type("^");
+        QTRY_VERIFY(items("error").last()->isVisible());
+        QTRY_VERIFY(selectedRowSeen());
+    }
+
+    void scrollBarsShowOnlyWhenThereIsMore() {
+        open({"1", "2", "3"});
+        auto *list = item("list"), *bar = item("listScrollBar");
+        QVERIFY(bar);
+        QTRY_VERIFY(!bar->isVisible());
+        QStringList many;
+        for (int i = 1; i <= 16; ++i)
+            many << QString("x + %1").arg(i);
+        m_backend->addExpressions(many);
+        QTRY_VERIFY(bar->isVisible());
+        QVERIFY(bar->width() <= 8);
+        // Beside the rows rather than over them.
+        QTRY_VERIFY(bar->mapToScene({}).x() >= list->mapToScene({list->width(), 0}).x());
+        look("many");
+        QVERIFY(write(m_dir->filePath("language"), "ar\n"));
+        QTRY_VERIFY(item("sidebar")->mapToScene({}).x() > item("graph")->mapToScene({}).x());
+        QTRY_VERIFY(bar->mapToScene({bar->width(), 0}).x() <= list->mapToScene({}).x());
+        look("many-ar");
+        // It can be dragged.
+        key(Qt::Key_Tab);
+        QTRY_COMPARE(list->property("contentY").toReal(), list->property("originY").toReal());
+        const QPoint top = bar->mapToScene({bar->width() / 2, 20}).toPoint();
+        QTest::mousePress(m_window, Qt::LeftButton, {}, top);
+        QTest::mouseMove(m_window, top + QPoint(0, 40));
+        QTest::mouseMove(m_window, top + QPoint(0, 400));
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, top + QPoint(0, 400));
+        QTRY_VERIFY(list->property("atYEnd").toBool());
+        QCOMPARE(m_backend->selected(), 0);
+    }
+
+    void aLongFunctionShowsItsStart() {
+        const QString long_ = "sqrt(abs(sin(x)^2 - cos(3x)/4 + 1.2345678)) + ln(x^2+1)/7";
+        open({long_, "x"});
+        auto *field = items("expression").first(), *resting = items("resting").first();
+        const auto atRest = [&] {
+            return resting->isVisible() && resting->property("truncated").toBool()
+                   && resting->property("text").toString() == long_ && field->property("cursorPosition").toInt() == 0
+                   && field->property("color").value<QColor>().alpha() == 0;
+        };
+        QTRY_VERIFY(atRest());
+        QVERIFY(!items("resting").at(1)->property("truncated").toBool());
+        look("long");
+        // A click puts the cursor where the text is seen.
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, field->mapToScene({12, field->height() / 2}).toPoint());
+        QVERIFY(typing());
+        QVERIFY(!resting->isVisible());
+        QCOMPARE(field->property("color").value<QColor>().alpha(), 255);
+        QVERIFY2(field->property("cursorPosition").toInt() <= 1, qPrintable(field->property("cursorPosition").toString()));
+        key(Qt::Key_Return);
+        QTRY_VERIFY(atRest());
+        // From the keyboard it starts at the end, and the help keeps it there.
+        key(Qt::Key_Return);
+        QCOMPARE(field->property("cursorPosition").toInt(), long_.size());
+        look("long-typing");
+        key(Qt::Key_F1);
+        QTRY_VERIFY(help()->property("opened").toBool());
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(typing());
+        QCOMPARE(field->property("cursorPosition").toInt(), long_.size());
+        type("+1");
+        key(Qt::Key_Return);
+        QCOMPARE(text(0), long_ + "+1");
+        // Undone from outside the field.
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(atRest());
+    }
+
+    void theKeysForAnyTime() {
+        open({"x"});
+        QSignalSpy quits(m_engine.get(), &QQmlEngine::quit);
+        const auto opened = [this] { return help()->property("opened").toBool(); };
+        // Exporting closes the help, and everything else stays as it is.
+        const auto check = [&](bool cursor) {
+            const int asked = m_picker->asked.size(), quit = quits.count();
+            QCOMPARE(typing(), cursor);
+            QTest::keyClick(m_window, Qt::Key_Q, Qt::ControlModifier);
+            QCOMPARE(quits.count(), quit + 1);
+            QTest::keyClick(m_window, Qt::Key_E, Qt::ControlModifier);
+            QCOMPARE(m_picker->asked.size(), asked + 1);
+            QCOMPARE(typing(), cursor);
+            key(Qt::Key_F1);
+            QTRY_VERIFY(opened());
+            QTest::keyClick(m_window, Qt::Key_Q, Qt::ControlModifier);
+            QCOMPARE(quits.count(), quit + 2);
+            QVERIFY(opened());
+            key(Qt::Key_F1);
+            QTRY_VERIFY(!help()->property("visible").toBool());
+            key(Qt::Key_F1);
+            QTRY_VERIFY(opened());
+            QTest::keyClick(m_window, Qt::Key_E, Qt::ControlModifier);
+            QCOMPARE(m_picker->asked.size(), asked + 2);
+            QTRY_VERIFY(!help()->property("visible").toBool());
+            QTRY_COMPARE(typing(), cursor);
+        };
+        check(false);
+        key(Qt::Key_Return);
+        check(true);
+        emit m_picker->failed("No portal");
+        QVERIFY(item("notice")->isVisible());
+        check(true);
+        key(Qt::Key_Return);
+        check(false);
+        QVERIFY(item("notice")->isVisible());
+    }
+
+    // Offscreen, Qt counts Ctrl+Y among the standard keys, which it doesn't on
+    // the desktop: QT_QPA_PLATFORMTHEME=gtk3 is what shows it missing here.
+    void ctrlYRedoes() {
+        open({"x", "x^2"});
+        key(Qt::Key_Delete);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(count(), 2);
+        QTest::keyClick(m_window, Qt::Key_Y, Qt::ControlModifier);
+        QCOMPARE(count(), 1);
+        // In a field, what was typed there.
+        key(Qt::Key_Return);
+        type("+1");
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        const QString undone = text(0);
+        QVERIFY(undone != "x+1");
+        QTest::keyClick(m_window, Qt::Key_Y, Qt::ControlModifier);
+        QCOMPARE(text(0), QString("x+1"));
+        QVERIFY(typing());
+    }
+
+    void tabBetweenFields() {
+        open({"1", "2", "3"});
+        key(Qt::Key_Return);
+        QTest::keyClick(m_window, Qt::Key_Backtab, Qt::ShiftModifier);
+        type("a");
+        key(Qt::Key_Tab);
+        type("b");
+        // Around the ends.
+        key(Qt::Key_Tab);
+        type("c");
+        QTest::keyClick(m_window, Qt::Key_Backtab, Qt::ShiftModifier);
+        type("d");
+        QCOMPARE((QStringList{text(0), text(1), text(2)}), (QStringList{"1c", "2a", "3bd"}));
+        key(Qt::Key_Return);
+        // From one just added and left blank, which goes.
+        key(Qt::Key_Space);
+        key(Qt::Key_Tab);
+        QTRY_COMPARE(count(), 3);
+        QVERIFY(typing());
+        QCOMPARE(m_backend->selected(), 0);
     }
 
     void cornersFollowTheWindows() {
@@ -457,8 +629,8 @@ private slots:
         const QPoint at = start + QPoint(70, -50);
         const QPointF local = graph->mapFromScene(at);
         const auto under = [&] { return m_backend->view().toValue(local, m_backend->graphSize()); };
-        const auto wheel = [&](Qt::KeyboardModifiers modifiers) {
-            QWheelEvent event(at, m_window->mapToGlobal(at), {}, {0, 120}, Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+        const auto wheel = [&](Qt::KeyboardModifiers modifiers, QPoint angle = {0, 120}, QPoint pixels = {}) {
+            QWheelEvent event(at, m_window->mapToGlobal(at), pixels, angle, Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
             QCoreApplication::sendEvent(m_window, &event);
         };
         const QPointF value = under();
@@ -475,6 +647,34 @@ private slots:
         QCOMPARE(m_backend->view().xMin, before.xMin);
         QVERIFY(m_backend->view().yMin != before.yMin);
         QVERIFY(qAbs(under().x() - value.x()) < 1e-9 && qAbs(under().y() - value.y()) < 1e-9);
+
+        // Sideways it moves the graph the way the fingers go, and never zooms.
+        const auto moved = [&](double pixels) {
+            const PlotView now = m_backend->view();
+            const double span = before.xMax - before.xMin;
+            return qAbs(now.xMin - (before.xMin - pixels * span / graph->width())) < 1e-9
+                   && qAbs(now.xMax - now.xMin - span) < 1e-9 && now.yMin == before.yMin && now.yMax == before.yMax;
+        };
+        before = m_backend->view();
+        wheel({}, {-240, 24}, {-20, 2});
+        QVERIFY(moved(-20));
+        before = m_backend->view();
+        wheel({}, {120, 0});
+        QVERIFY(moved(50));
+        // The other way about, the little that is sideways doesn't count.
+        before = m_backend->view();
+        wheel({}, {24, 240}, {2, 20});
+        QVERIFY(m_backend->view().xMax - m_backend->view().xMin < before.xMax - before.xMin);
+        QVERIFY(m_backend->view().yMax - m_backend->view().yMin < before.yMax - before.yMin);
+        // From a mouse that turns the wheel sideways when Shift is held.
+        before = m_backend->view();
+        wheel(Qt::ShiftModifier, {120, 0});
+        QVERIFY(m_backend->view().xMax - m_backend->view().xMin < before.xMax - before.xMin);
+        QCOMPARE(m_backend->view().yMin, before.yMin);
+        // Fingers coming down or letting go.
+        before = m_backend->view();
+        wheel({}, {});
+        QVERIFY(m_backend->view() == before);
     }
 
     void thePointerTraces() {
@@ -514,6 +714,7 @@ private slots:
         QVERIFY(!notice->isVisible());
 
         key(Qt::Key_Return);
+        click(item("exportButton"));
         emit m_picker->exportSelected(
             QUrl::fromLocalFile(m_dir->filePath("a folder that is not there/with a rather long name to see it wrap in the window.png")));
         QVERIFY(notice->isVisible());
@@ -605,6 +806,13 @@ private:
     void type(const QByteArray &text) {
         for (const char c : text)
             QTest::keyClick(m_window, c);
+    }
+    // With the error below it, if it has one.
+    bool selectedRowSeen() const {
+        auto *list = item("list"), *current = list->property("currentItem").value<QQuickItem *>();
+        const QRectF at = current->mapRectToItem(list, QRectF({}, current->size()));
+        return list->property("currentIndex").toInt() == m_backend->selected() && at.top() >= -1
+               && at.bottom() <= list->height() + 1;
     }
     static QPoint center(QQuickItem *item) {
         return item->mapToScene({item->width() / 2, item->height() / 2}).toPoint();
