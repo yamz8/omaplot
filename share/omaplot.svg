@@ -1,3 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#FFD60A"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Omaplot</title>
+  <desc>A graph seen from the front: a dark panel with muted axes, a blue sine wave crossing them, and a marker on the wave's peak, each piece with a hard shadow.</desc>
+  <defs>
+    <linearGradient id="curve" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#7aa2f7"/>
+      <stop offset="1" stop-color="#8faef6"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(256 256) scale(1.2) translate(-256 -256)">
+    <!-- The panel; one hard shadow, as Hype's slides. -->
+    <rect x="92" y="92" width="328" height="328" rx="24" fill="#0e0e14" transform="translate(0 8)"/>
+    <rect x="92" y="92" width="328" height="328" rx="24" fill="#1a1b26" stroke="#414868" stroke-width="3"/>
+    <!-- Axes. -->
+    <g fill="#565f89">
+      <rect x="248" y="120" width="16" height="272" rx="8"/>
+      <rect x="120" y="248" width="272" height="16" rx="8"/>
+    </g>
+    <!-- One period of a sine wave through the origin. -->
+    <path d="M128 256C174.600 378 209.400 378 256 256C302.600 134 337.400 134 384 256" fill="none" stroke="url(#curve)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- The point being read off, in the accent. -->
+    <circle cx="320" cy="164" r="27" fill="#0e0e14" transform="translate(0 6)"/>
+    <circle cx="320" cy="164" r="27" fill="#bb9af7"/>
+    <circle cx="320" cy="164" r="8" fill="#0e0e14" opacity=".35"/>
+  </g>
 </svg>

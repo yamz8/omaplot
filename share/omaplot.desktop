@@ -1,9 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Omaplot
-Comment=One line on what it does
-Exec=omaplot %f
+GenericName=Graphing Calculator
+GenericName[da]=Grafregner
+Comment=Graph math functions
+Comment[da]=Tegn grafer for matematiske funktioner
+Exec=omaplot
 Icon=omaplot
 Terminal=false
-Categories=Utility;
+Categories=Education;Math;
+Keywords=graph;plot;function;math;calculator;equation;curve;
+Keywords[da]=graf;plot;funktion;matematik;lommeregner;ligning;kurve;
 StartupWMClass=omaplot
