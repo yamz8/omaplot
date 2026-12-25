@@ -804,6 +804,27 @@ void paintText(QPainter &painter, const QRectF &rect, const QString &text, const
 }
 
 void paintCurve(QPainter &painter, const QSizeF &size, const PlotView &view, const PlotCurve &curve) {
+    // Dimmed as a finished picture. The strokes below overlap where they join,
+    // and see-through ones would show every join as a darker bead.
+    if (curve.ghost) {
+        const qreal scale = painter.deviceTransform().m11();
+        QImage layer((size * scale).toSize().expandedTo({1, 1}), QImage::Format_ARGB32_Premultiplied);
+        if (layer.isNull())
+            return;
+        layer.setDevicePixelRatio(scale);
+        layer.fill(Qt::transparent);
+        QPainter layerPainter(&layer);
+        layerPainter.setRenderHint(QPainter::Antialiasing);
+        PlotCurve solid = curve;
+        solid.ghost = false;
+        paintCurve(layerPainter, size, view, solid);
+        layerPainter.end();
+        painter.setOpacity(.4);
+        painter.drawImage(QPointF(0, 0), layer);
+        painter.setOpacity(1);
+        return;
+    }
+
     const double width = curve.selected ? 3 : 2;
     painter.setPen(QPen(curve.color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);

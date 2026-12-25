@@ -40,6 +40,11 @@ private:
         return steps;
     }
 
+    // What a ghost shows, by its value at 3, or NaN without one.
+    static double ghostAt3(const FunctionList &list) {
+        return list.ghostRow() < 0 ? qQNaN() : list.ghost().evaluate(3);
+    }
+
 private slots:
     void rolesDescribeEachFunction() {
         FunctionList list;
@@ -365,6 +370,109 @@ private slots:
                 list.redo();
             QCOMPARE(list.toJson(), end);
         }
+    }
+
+    void aGhostIsTheLastReadableTextOfTheEdit() {
+        FunctionList list;
+        list.add("2x");
+        QCOMPARE(list.ghostRow(), -1);
+        list.setText(0, "2x -");
+        QCOMPARE(list.ghostRow(), 0);
+        QCOMPARE(ghostAt3(list), 6.);
+        list.setText(0, "2x - (");
+        QCOMPARE(ghostAt3(list), 6.);
+        list.setText(0, "2x - 1");
+        QCOMPARE(list.ghostRow(), -1);
+        list.setText(0, "2x - 1 +");
+        QCOMPARE(ghostAt3(list), 5.);
+        // Back where it began, which is no undo step, is still the same edit.
+        list.setText(0, "2x");
+        list.setText(0, "2x *");
+        QCOMPARE(ghostAt3(list), 6.);
+    }
+
+    void aGhostEndsWithTheEdit() {
+        FunctionList list;
+        list.add("x");
+        list.setText(0, "x +");
+        QSignalSpy changed(&list, &FunctionList::changed);
+        list.endEdit();
+        QCOMPARE(list.ghostRow(), -1);
+        QCOMPARE(changed.count(), 1); // to repaint without it
+        list.endEdit();
+        QCOMPARE(changed.count(), 1);
+        // The next edit begins with a row that draws nothing.
+        list.setText(0, "x + (");
+        QCOMPARE(list.ghostRow(), -1);
+        list.setText(0, "x + 1");
+        list.setText(0, "x + 1 +");
+        QCOMPARE(ghostAt3(list), 4.);
+    }
+
+    void onlyAnErrorHasAGhost() {
+        FunctionList list;
+        list.add();
+        type(list, 0, "sin(");
+        QCOMPARE(list.ghostRow(), -1);
+
+        list.setText(0, "x");
+        for (const char *empty : {"", "  ", "y ="}) {
+            list.setText(0, "x");
+            list.setText(0, empty);
+            QCOMPARE(list.ghostRow(), -1);
+            // Something new begins, and the old curve stays gone.
+            list.setText(0, "(");
+            QCOMPARE(list.ghostRow(), -1);
+        }
+        // Typed over in one go, the field was never empty.
+        list.setText(0, "x");
+        list.setText(0, "(");
+        QCOMPARE(ghostAt3(list), 3.);
+    }
+
+    void aHiddenRowHasNoGhost() {
+        FunctionList list;
+        list.add("x");
+        list.setText(0, "x +");
+        list.setVisible(0, false);
+        QCOMPARE(list.ghostRow(), -1);
+        list.setVisible(0, true);
+        QCOMPARE(ghostAt3(list), 3.);
+    }
+
+    void aGhostStaysWithItsRow() {
+        FunctionList list;
+        list.add("x");
+        list.add("2x");
+        list.add("3x");
+        list.setText(1, "2x +");
+        list.remove(0);
+        QCOMPARE(list.ghostRow(), 0);
+        QCOMPARE(ghostAt3(list), 6.);
+        list.remove(0);
+        QCOMPARE(list.ghostRow(), -1);
+        // One row is typed in at a time.
+        list.setText(0, "3x +");
+        QCOMPARE(ghostAt3(list), 9.);
+        list.add("x");
+        list.setText(1, "x +");
+        QCOMPARE(list.ghostRow(), 1);
+        QCOMPARE(ghostAt3(list), 3.);
+        list.fromJson(list.toJson());
+        QCOMPARE(list.ghostRow(), -1);
+    }
+
+    void undoAndRedoLeaveNoGhost() {
+        FunctionList list;
+        list.add("x");
+        list.setText(0, "x +");
+        list.undo();
+        QCOMPARE(texts(list), QStringList{"x"});
+        QCOMPARE(list.ghostRow(), -1);
+        list.redo();
+        QCOMPARE(texts(list), QStringList{"x +"});
+        QCOMPARE(list.ghostRow(), -1);
+        QCOMPARE(undoSteps(list), 2);
     }
 
     void retranslateRefreshesErrors() {

@@ -23,6 +23,13 @@ void FunctionList::setColorCount(int count) {
     emit colorCountChanged();
 }
 
+int FunctionList::ghostRow() const {
+    const int row = m_editedRow.row();
+    const bool shown = has(row) && m_functions.at(row).visible && m_functions.at(row).expression.hasError()
+                       && m_lastReadable.isValid();
+    return shown ? row : -1;
+}
+
 int FunctionList::rowCount(const QModelIndex &parent) const {
     return parent.isValid() ? 0 : count();
 }
@@ -93,6 +100,16 @@ void FunctionList::setText(int row, const QString &text) {
         return;
     const Expression before = m_functions.at(row).expression;
     const Expression after = Expression::parse(text);
+    if (m_editedRow.row() != row) {
+        m_editedRow = index(row);
+        m_lastReadable = {};
+    }
+    // An emptied field starts over. Its curve is already gone from the graph, and
+    // the first letter of something new must not bring it back.
+    if (after.isEmpty())
+        m_lastReadable = {};
+    else if (before.isValid())
+        m_lastReadable = before;
     replaceExpression(row, after);
 
     Step *last = !m_undo.isEmpty() && m_undo.last().row == row ? &m_undo.last() : nullptr;
@@ -127,6 +144,10 @@ void FunctionList::setVisible(int row, bool visible) {
 
 void FunctionList::endEdit() {
     m_typing = false;
+    const bool hadGhost = ghostRow() >= 0;
+    m_editedRow = QModelIndex();
+    if (hadGhost)
+        emit changed();
 }
 
 void FunctionList::undo() {
@@ -321,6 +342,7 @@ void FunctionList::apply(const Step &step, bool forward) {
 
 void FunctionList::finishHistoryMove(int row) {
     m_typing = false;
+    m_editedRow = QModelIndex();
     finishAction();
     emit historyMoved(std::min(row, count() - 1));
 }

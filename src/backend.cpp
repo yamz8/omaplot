@@ -146,6 +146,11 @@ PlotScene Backend::scene() const {
                              m_style.curveColors.at(function.colorIndex % m_style.curveColors.size()),
                              row == m_selected});
     }
+    // Last, so that selectedCurve() still counts only the functions themselves.
+    if (const int row = m_functions.ghostRow(); row >= 0)
+        scene.curves.append({[expression = m_functions.ghost()](double x) { return expression.evaluate(x); },
+                             m_style.curveColors.at(functions.at(row).colorIndex % m_style.curveColors.size()),
+                             row == m_selected, true});
     return scene;
 }
 
@@ -206,7 +211,8 @@ void Backend::zoomAt(qreal factor, qreal x, qreal y, bool horizontal, bool verti
 }
 
 void Backend::fitFunctions() {
-    const QList<PlotCurve> curves = scene().curves;
+    QList<PlotCurve> curves = scene().curves;
+    curves.removeIf([](const PlotCurve &curve) { return curve.ghost; });
     if (m_size.isEmpty() || curves.isEmpty())
         return;
     const PlotView fitted = fitView(m_view, curves, m_size);
@@ -229,6 +235,7 @@ void Backend::resetView() {
 
 void Backend::exportImage() {
     m_picture = {m_size.toSize(), scene(), m_pixelRatio};
+    m_picture.scene.curves.removeIf([](const PlotCurve &curve) { return curve.ghost; });
     // Without a folder the picker falls back to Pictures.
     m_picker->exportImage(QUrl::fromLocalFile(m_exportFolder.isEmpty() ? QString("graph.png")
                                                                        : m_exportFolder + "/graph.png"));

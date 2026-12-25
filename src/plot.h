@@ -24,6 +24,7 @@ struct PlotCurve {
     std::function<double(double)> function;
     QColor color;
     bool selected = false; // drawn a little heavier, and on top
+    bool ghost = false;    // drawn dimmed: what was there before the text being typed stopped making sense
 };
 
 struct PlotStyle {

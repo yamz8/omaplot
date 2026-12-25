@@ -3,6 +3,7 @@
 #include <QAbstractListModel>
 #include <QJsonArray>
 #include <QList>
+#include <QPersistentModelIndex>
 
 #include "expression.h"
 
@@ -51,6 +52,13 @@ public:
     // safe to hand to another thread.
     const QList<Function> &functions() const { return m_functions; }
 
+    // While what is being typed can't be read, the graph keeps showing, dimmed,
+    // the last curve the row had. The row that applies to, or -1. It is no part of
+    // the list: nothing saves it, and undo doesn't know about it.
+    int ghostRow() const;
+    // That curve. Means nothing without a ghostRow().
+    const Expression &ghost() const { return m_lastReadable; }
+
     int count() const { return int(m_functions.size()); }
     int colorCount() const { return m_colorCount; }
     void setColorCount(int count);
@@ -73,7 +81,8 @@ public:
     Q_INVOKABLE void setText(int row, const QString &text);
     Q_INVOKABLE void setVisible(int row, bool visible);
 
-    // The field lost the cursor, so typing in it again is a new step.
+    // The field lost the cursor, so typing in it again is a new step, and a
+    // ghost goes: past the edit it would match nothing in the list.
     Q_INVOKABLE void endEdit();
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
@@ -129,6 +138,11 @@ private:
     QList<Step> m_redo;
     // Whether the next setText on the last step's row continues that step.
     bool m_typing = false;
+    // The row being typed in, which follows it when rows above come and go, and
+    // the last text it had that could be read. Not the same stretch as m_typing,
+    // which also ends at another action or when the text is back where it began.
+    QPersistentModelIndex m_editedRow;
+    Expression m_lastReadable;
     // What the views were last told, to signal only real changes.
     bool m_toldCanUndo = false;
     bool m_toldCanRedo = false;
