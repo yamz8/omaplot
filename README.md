@@ -96,6 +96,8 @@ omaplot skill install                                # teach your coding agents 
 Omaplot has no release or Omarchy package yet. For now, build it from a checkout and install it for your own user:
 
 ```sh
+git clone https://github.com/yamz8/omaplot
+cd omaplot
 bin/build
 cmake --install build --prefix ~/.local
 ```
