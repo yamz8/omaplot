@@ -60,7 +60,8 @@ public:
 
     // While what is being typed can't be read, the graph still shows a curve for
     // it, dimmed: what the text is about to say if all it lacks is the closing
-    // parentheses at its end, or else the last curve the row had. The row that
+    // parentheses at its end, or else the last curve the graph showed for the
+    // row, whether that was readable text or such a preview. The row that
     // applies to, or -1. It is no part of the list: nothing saves it, and undo
     // doesn't know about it.
     int ghostRow() const;

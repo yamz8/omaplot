@@ -400,8 +400,10 @@ private slots:
         list.setText(0, "abs(x");
         QCOMPARE(list.ghostRow(), 0);
         QCOMPARE(ghostAt3(list), 3.);
+        // What can't be read in between keeps the last preview, so nothing blinks.
         list.setText(0, "abs(x -");
-        QCOMPARE(list.ghostRow(), -1);
+        QCOMPARE(list.ghostRow(), 0);
+        QCOMPARE(ghostAt3(list), 3.);
         list.setText(0, "abs(x - 5");
         QCOMPARE(ghostAt3(list), 2.);
         list.setText(0, "abs(x - 5)");
@@ -428,11 +430,15 @@ private slots:
         QCOMPARE(ghostAt3(list), 3.);
         list.setText(0, "x(x");
         QCOMPARE(ghostAt3(list), 9.);
-        // What was only previewed was never readable.
+        // The preview was the last curve on the graph, so it stays, not the older one.
         list.setText(0, "x(x +");
-        QCOMPARE(ghostAt3(list), 3.);
+        QCOMPARE(ghostAt3(list), 9.);
         list.setText(0, "x(x + 1");
         QCOMPARE(ghostAt3(list), 12.);
+        // An emptied field still starts over.
+        list.setText(0, "");
+        list.setText(0, "(");
+        QCOMPARE(list.ghostRow(), -1);
     }
 
     void aPreviewEndsAsAGhostDoes() {

@@ -113,6 +113,11 @@ void FunctionList::setText(int row, const QString &text) {
         m_lastReadable = {};
     else if (before.isValid())
         m_lastReadable = before;
+    // A preview is what the graph showed last, so it is what stays through the
+    // characters that can't be read in between, such as the "+" of "sin(x +".
+    // Falling back to nothing, or to an older curve, would make it blink.
+    else if (m_unclosed.isValid())
+        m_lastReadable = m_unclosed;
     m_unclosed = after.closed();
     replaceExpression(row, after);
 
