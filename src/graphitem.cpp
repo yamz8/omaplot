@@ -143,8 +143,15 @@ PlotScene GraphItem::scene() {
     PlotScene scene = m_backend->scene();
     scene.view = shownView();
     const int curve = m_reading ? m_backend->curveOf(m_reading->function.row()) : m_backend->selectedCurve();
-    if (m_tracing && !m_traceHidden && curve >= 0)
-        scene.trace = PlotTrace{curve, scene.view.toValue({m_reading ? m_reading->x : m_pointer.x(), 0}, size()).x()};
+    if (!m_tracing || m_traceHidden || curve < 0) {
+        m_corner.reset();
+        return scene;
+    }
+    const double x = scene.view.toValue({m_reading ? m_reading->x : m_pointer.x(), 0}, size()).x();
+    scene.trace = PlotTrace{curve, x, m_pointer, m_corner};
+    // Where the function has no value there is no box, but it comes back where it was.
+    if (const auto readOut = plotReadOut(size(), scene))
+        scene.trace->corner = m_corner = readOut->corner;
     return scene;
 }
 

@@ -868,30 +868,122 @@ void paintCurve(QPainter &painter, const QSizeF &size, const PlotView &view, con
     }
 }
 
-void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, const QFontMetricsF &metrics) {
+// ---- The read-out
+
+// What is being read, and how it is put into words.
+struct Reading {
+    QColor color;
+    QPointF point; // on the curve, perhaps above or below the view
+    bool visible;  // whether that is in the view
+    QString x, y;
+    double numbers; // the room kept for either number, sign and all
+};
+
+// Digits differ in width in most fonts, and the numbers would tremble as they
+// change. Each gets the width of the widest, and anything else its own.
+class DigitCells {
+public:
+    DigitCells(const QFontMetricsF &metrics, const QLocale &locale) : m_metrics(metrics), m_minus(locale.negativeSign()) {
+        for (int digit = 0; digit < 10; ++digit)
+            m_cell = std::max(m_cell, metrics.horizontalAdvance(locale.toString(digit)));
+        m_sign = metrics.horizontalAdvance(m_minus);
+    }
+    // The sign has a place of its own, which stays empty without one, so that a
+    // number passing zero doesn't step aside.
+    double width(const QString &number) const {
+        double x = m_sign;
+        walk(number, [&](const QString &, double width) { x += width; });
+        return x;
+    }
+    void paint(QPainter &painter, const QPointF &baseline, const QString &number) const {
+        if (number.startsWith(m_minus))
+            painter.drawText(baseline, m_minus);
+        double x = baseline.x() + m_sign;
+        walk(number, [&](const QString &part, double width) {
+            painter.drawText(QPointF(x + (width - m_metrics.horizontalAdvance(part)) / 2, baseline.y()), part);
+            x += width;
+        });
+    }
+
+private:
+    template<typename Visit> void walk(const QString &number, Visit visit) const {
+        QString rest;
+        const auto finish = [&] {
+            if (!rest.isEmpty())
+                visit(rest, m_metrics.horizontalAdvance(rest));
+            rest.clear();
+        };
+        for (const QChar c : number.startsWith(m_minus) ? number.mid(m_minus.size()) : number) {
+            if (c.isDigit() && c.decompositionTag() == QChar::NoDecomposition) { // not a superscript
+                finish();
+                visit(c, m_cell);
+            } else {
+                rest += c;
+            }
+        }
+        finish();
+    }
+
+    const QFontMetricsF &m_metrics;
+    QString m_minus;
+    double m_cell = 0, m_sign = 0;
+};
+
+// The smallest and the largest values that matter to how long a number can be.
+struct Extent {
+    double least, most;
+};
+
+// Of a function in the view. What two neighboring pixels both reach counts, and
+// what one of them happens to hit does not: right beside a pole or a zero that can
+// be anything, and something else with every step of a pan.
+Extent extentOf(const std::function<double(double)> &function, const PlotView &view, const QSizeF &size) {
+    Extent extent{(view.yMax - view.yMin) / size.height(), std::max(std::abs(view.yMin), std::abs(view.yMax))};
+    double last = std::numeric_limits<double>::quiet_NaN();
+    for (int pixel = 0; pixel <= size.width(); ++pixel) {
+        const double y = std::abs(function(view.toValue({double(pixel), 0}, size).x()));
+        if (std::isfinite(y) && std::isfinite(last)) {
+            extent.most = std::max(extent.most, std::min(y, last));
+            if (const double larger = std::max(y, last); larger > 0)
+                extent.least = std::min(extent.least, larger);
+        }
+        last = y;
+    }
+    return extent;
+}
+
+// The widest number plotCoordinate() makes of anything in between. It is found by
+// trying every length there is, so the box is as wide at one point of the curve
+// as at any other.
+double widestNumber(const Extent &extent, double unitsPerPixel, const DigitCells &cells, const QLocale &locale) {
+    const auto width = [&](int power) {
+        return cells.width(plotCoordinate(-8.888888888888888 * std::pow(10., power), unitsPerPixel, locale));
+    };
+    // The last power of ten is one that eights still fit in a double with.
+    const int first = magnitude(extent.least), last = std::min(magnitude(extent.most), 307);
+    // Far from one only the exponent changes, and either end has the longest.
+    double widest = std::max(width(first), width(last));
+    for (int power = std::max(first, -20); power <= std::min(last, 20); ++power)
+        widest = std::max(widest, width(power));
+    return widest;
+}
+
+std::optional<Reading> readTrace(const QSizeF &size, const PlotScene &scene, const DigitCells &cells) {
     const PlotTrace &trace = *scene.trace;
     if (trace.curve < 0 || trace.curve >= scene.curves.size() || !scene.curves.at(trace.curve).function)
-        return;
+        return {};
     const PlotCurve &curve = scene.curves.at(trace.curve);
+    const PlotView &view = scene.view;
     const double y = curve.function(trace.x);
-    if (!std::isfinite(y) || !(trace.x >= scene.view.xMin && trace.x <= scene.view.xMax))
-        return;
-    const PlotStyle &style = scene.style;
-    QPointF point = scene.view.toPixel({trace.x, y}, size);
-    if (point.y() >= 0 && point.y() <= size.height()) {
-        painter.setPen(QPen(style.background, 2));
-        painter.setBrush(curve.color);
-        painter.drawEllipse(point, 6, 6);
-    }
-    // Where the curve has left the view, the numbers wait at the edge it left by.
-    point.setY(std::clamp(point.y(), 0., size.height()));
+    if (!std::isfinite(y) || !(trace.x >= view.xMin && trace.x <= view.xMax))
+        return {};
 
     // A pixel can miss a round x by the last bits of a double, and there a zero
     // comes out as something like 1.7e-15. A y that a step no hand could make
     // changes by as much as its own size is such a zero. One that is truly small,
     // as e^x is far to the left, hardly notices the step.
-    const double xPixel = (scene.view.xMax - scene.view.xMin) / size.width();
-    const double yPixel = (scene.view.yMax - scene.view.yMin) / size.height();
+    const double xPixel = (view.xMax - view.xMin) / size.width();
+    const double yPixel = (view.yMax - view.yMin) / size.height();
     const double dust = std::max(xPixel * 1e-9, std::abs(trace.x) * 1e-15);
     const auto isDust = [&] {
         if (std::abs(y) >= yPixel)
@@ -901,19 +993,153 @@ void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, c
                 return true;
         return false;
     };
-    const QString text = QStringLiteral("x = %1   y = %2")
-                             .arg(plotCoordinate(std::abs(trace.x) < dust ? 0 : trace.x, xPixel, scene.locale),
-                                  plotCoordinate(isDust() ? 0 : y, yPixel, scene.locale));
-    QRectF box(0, 0, std::ceil(metrics.horizontalAdvance(text)) + 16, std::ceil(metrics.height()) + 8);
-    constexpr double away = 12, margin = 6;
-    // Up and to the right of the point, or on whichever side has the room.
-    box.moveLeft(point.x() + away + box.width() + margin <= size.width() ? point.x() + away : point.x() - away - box.width());
-    box.moveTop(point.y() - away - box.height() >= margin ? point.y() - away - box.height() : point.y() + away);
-    box.moveLeft(std::max(margin, std::min(box.left(), size.width() - margin - box.width())));
-    box.moveTop(std::max(margin, std::min(box.top(), size.height() - margin - box.height())));
-    // On half pixels, where a one pixel outline is crisp.
-    box.moveTopLeft(QPointF(std::floor(box.left()) + .5, std::floor(box.top()) + .5));
+    const QPointF point = view.toPixel({trace.x, y}, size);
+    return Reading{curve.color, point, point.y() >= 0 && point.y() <= size.height(),
+                   plotCoordinate(std::abs(trace.x) < dust ? 0 : trace.x, xPixel, scene.locale),
+                   plotCoordinate(isDust() ? 0 : y, yPixel, scene.locale),
+                   std::max(widestNumber({xPixel, std::max(std::abs(view.xMin), std::abs(view.xMax))}, xPixel, cells, scene.locale),
+                            widestNumber(extentOf(curve.function, view, size), yPixel, cells, scene.locale))};
+}
 
+constexpr double readOutMargin = 6;  // between the box and the edges of the view
+constexpr double readOutPadding = 8; // inside it
+constexpr double readOutDot = 10;    // across
+constexpr double readOutGap = 7;     // after the dot, and after the letters
+
+double letterWidth(const QFontMetricsF &metrics) {
+    return std::max(metrics.horizontalAdvance('x'), metrics.horizontalAdvance('y'));
+}
+
+// All of the box but the numbers.
+double readOutFrame(const QFontMetricsF &metrics) {
+    return 2 * readOutPadding + readOutDot + 2 * readOutGap + letterWidth(metrics);
+}
+
+// How large the numbers are beside the rest of the text. In half a screen the
+// longest, those of e^(2x), would not leave the box a corner beside a y axis in
+// the middle, so there they are all a little smaller, whichever is being read.
+double numberScale(const QSizeF &size, const Reading &reading, const QFontMetricsF &metrics) {
+    const double room = size.width() / 2 - readOutMargin - 1 - readOutFrame(metrics);
+    return std::clamp(room / reading.numbers, .75, 1.);
+}
+
+// Which corner has the box, and exactly where.
+//
+// The numbers of an axis are kept clear of as a whole, along the full edge: by
+// the ones there right now the box would hop each time one came past in a pan.
+// Only in a graph so narrow that every corner is on one of the axes do the
+// numbers themselves decide.
+PlotReadOut placeReadOut(const QSizeF &size, const PlotScene &scene, const Reading &reading, const QFontMetricsF &metrics) {
+    const QSizeF extent(std::ceil(readOutFrame(metrics) + reading.numbers * numberScale(size, reading, metrics)),
+                        std::ceil(2 * metrics.height() + readOutPadding));
+    const auto boxAt = [&](Qt::Corner corner) {
+        const bool right = corner == Qt::TopRightCorner || corner == Qt::BottomRightCorner;
+        const bool bottom = corner == Qt::BottomLeftCorner || corner == Qt::BottomRightCorner;
+        // On half pixels, where a one pixel outline is crisp.
+        return QRectF(QPointF(right ? std::floor(size.width() - readOutMargin - extent.width()) - .5 : readOutMargin + .5,
+                              bottom ? std::floor(size.height() - readOutMargin - extent.height()) - .5 : readOutMargin + .5),
+                      extent);
+    };
+    // The numbers of the y axis are to the left of it as long as they fit, so
+    // with the axis in the middle there is more room on the right.
+    static constexpr std::array corners{Qt::TopRightCorner, Qt::TopLeftCorner, Qt::BottomRightCorner, Qt::BottomLeftCorner};
+
+    const Axes axes = axesFor(size, scene, metrics);
+    QRectF column;
+    for (const PlotLabel &label : layOutLabels(size, scene, {{}, axes.y}, metrics))
+        column |= label.rect;
+    // There can be a moment without a single number on the x axis, so its row is
+    // kept clear by where the axis is, on both sides of it.
+    const double axis = std::clamp(scene.view.toPixel({0, 0}, size).y(), 0., size.height());
+    const double row = labelGap + metrics.height();
+    const auto offAxes = [&](Qt::Corner corner, double room) {
+        const QRectF box = boxAt(corner).adjusted(-room, -room, room, room);
+        return (column.isEmpty() || box.left() > column.right() || box.right() < column.left())
+               && (box.top() > axis + row || box.bottom() < axis - row);
+    };
+    constexpr double tight = 4, roomy = 12;
+
+    QList<Qt::Corner> open;
+    for (const Qt::Corner corner : corners)
+        if (offAxes(corner, tight))
+            open.append(corner);
+    if (open.isEmpty()) {
+        const QList<PlotLabel> labels = layOutLabels(size, scene, axes, metrics);
+        const auto offLabels = [&](const QRectF &box) {
+            const QRectF taken = box.adjusted(-tight, -tight, tight, tight);
+            return std::none_of(labels.begin(), labels.end(), [&](const PlotLabel &label) { return label.rect.intersects(taken); });
+        };
+        for (const Qt::Corner corner : corners)
+            if (offLabels(boxAt(corner)))
+                open.append(corner);
+        // Not even that: down the side, to the first gap between two numbers.
+        if (open.isEmpty()) {
+            for (const Qt::Corner corner : {Qt::TopRightCorner, Qt::TopLeftCorner}) {
+                QRectF best;
+                for (const PlotLabel &label : labels) {
+                    QRectF box = boxAt(corner);
+                    box.moveTop(std::ceil(label.rect.bottom() + tight) + .5);
+                    if (box.bottom() + readOutMargin <= size.height() && offLabels(box) && (best.isNull() || box.top() < best.top()))
+                        best = box;
+                }
+                if (!best.isNull())
+                    return {best, corner};
+            }
+            return {boxAt(corners.front()), corners.front()};
+        }
+    }
+
+    // The pointer, and the mark on the curve straight above or below it, are what
+    // is being looked at, so the box makes way for them. Each move is hard to
+    // undo by a tremble: a corner has to be well clear to be moved to, and the box
+    // goes back only when the whole side of the graph it left is free again.
+    constexpr double reach = 12, clear = 24;
+    const auto touches = [&](const QPointF &at, Qt::Corner corner, double by) {
+        return boxAt(corner).adjusted(-by, -by, by, by).contains(at);
+    };
+    const std::optional<QPointF> &pointer = scene.trace->pointer;
+    const auto taken = [&](Qt::Corner corner, double by) {
+        return (pointer && touches(*pointer, corner, by)) || (reading.visible && touches(reading.point, corner, by));
+    };
+    const Qt::Corner home = open.front();
+    const auto leftHome = [&](const QPointF &at) {
+        const QRectF box = boxAt(home);
+        return at.x() < box.left() - clear || at.x() > box.right() + clear;
+    };
+    Qt::Corner corner = home;
+    if (const auto held = scene.trace->corner; held && open.contains(*held)) {
+        // An axis has to be farther off to go home than to stay there, or the box
+        // would flip with every pixel of a pan along the limit.
+        const bool free = offAxes(home, roomy) && leftHome(reading.point) && (!pointer || leftHome(*pointer));
+        corner = free ? home : *held;
+    }
+    // On a wave the mark can run up and down past both corners of one side, so it
+    // sends the box away from home but no farther.
+    if (corner == home ? taken(home, reach) : pointer && touches(*pointer, corner, reach)) {
+        for (const Qt::Corner other : std::as_const(open)) {
+            if (other != corner && !taken(other, clear)) {
+                corner = other;
+                break;
+            }
+        }
+    }
+    return {boxAt(corner), corner};
+}
+
+void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, const QFontMetricsF &metrics) {
+    const PlotStyle &style = scene.style;
+    const DigitCells cells(metrics, scene.locale);
+    const std::optional<Reading> reading = readTrace(size, scene, cells);
+    if (!reading)
+        return;
+    if (reading->visible) {
+        painter.setPen(QPen(style.background, 2));
+        painter.setBrush(reading->color);
+        painter.drawEllipse(reading->point, 6, 6);
+    }
+
+    const QRectF box = placeReadOut(size, scene, *reading, metrics).box;
+    const double scale = numberScale(size, *reading, metrics);
     painter.setPen(QPen(blend(style.background, style.foreground, .3), 1));
     painter.setBrush(blend(style.background, style.foreground, .08));
     const double radius = std::clamp(style.radius, 0, 4);
@@ -921,8 +1147,28 @@ void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, c
         painter.drawRoundedRect(box, radius, radius);
     else
         painter.drawRect(box);
-    painter.setPen(style.foreground);
-    paintText(painter, box.adjusted(8, 4, -8, -4), text, metrics);
+
+    // The function's color, as in the list. It is y that is the function's.
+    const double top = box.top() + readOutPadding / 2, left = box.left() + readOutPadding;
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(reading->color);
+    painter.drawEllipse(QRectF(left, box.center().y() - readOutDot / 2, readOutDot, readOutDot));
+
+    const double letters = left + readOutDot + readOutGap, numbers = letters + letterWidth(metrics) + readOutGap;
+    double baseline = top + metrics.ascent();
+    for (const auto &[letter, number] : {std::pair(QStringLiteral("x"), reading->x), std::pair(QStringLiteral("y"), reading->y)}) {
+        painter.setPen(style.label());
+        painter.drawText(QPointF(letters, baseline), letter);
+        painter.setPen(style.foreground);
+        // Right beside a pole or a zero a single pixel can have a longer number
+        // than was allowed for. It is made to fit rather than cut off.
+        painter.save();
+        painter.translate(numbers, baseline);
+        painter.scale(scale * std::min(1., reading->numbers / cells.width(number)), scale);
+        cells.paint(painter, {}, number);
+        painter.restore();
+        baseline += metrics.height();
+    }
 }
 
 } // namespace
@@ -1109,6 +1355,16 @@ QString plotCoordinate(double value, double unitsPerPixel, const QLocale &locale
 QList<PlotLabel> plotAxisLabels(const QSizeF &size, const PlotScene &scene) {
     const QFontMetricsF metrics(scene.style.font);
     return layOutLabels(size, scene, axesFor(size, scene, metrics), metrics);
+}
+
+std::optional<PlotReadOut> plotReadOut(const QSizeF &size, const PlotScene &scene) {
+    if (!scene.trace || size.isEmpty())
+        return {};
+    const QFontMetricsF metrics(scene.style.font);
+    const std::optional<Reading> reading = readTrace(size, scene, DigitCells(metrics, scene.locale));
+    if (!reading)
+        return {};
+    return placeReadOut(size, scene, *reading, metrics);
 }
 
 // ---- Curves, painting, and files

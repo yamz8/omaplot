@@ -31,7 +31,7 @@ struct PlotStyle {
     QColor background, foreground;
     QList<QColor> curveColors; // the order new functions take their colors in, never empty
     QFont font;                // the caller passes the application font at its pixel size
-    int radius = 0;            // corner radius of small boxes (the trace label), from the theme
+    int radius = 0;            // corner radius of small boxes (the read-out), from the theme
 
     // Everything else is the foreground blended into the background, so any
     // theme works, and changing either color changes these with it.
@@ -82,6 +82,11 @@ struct PlotView {
 struct PlotTrace {
     int curve = 0; // index into PlotScene::curves
     double x = 0;
+    // For the box with the numbers, which makes way for the pointer. Where it goes
+    // depends on where it was, so that it doesn't flicker between two corners:
+    // plotReadOut() tells the corner to pass in the next time.
+    std::optional<QPointF> pointer = {}; // in pixels
+    std::optional<Qt::Corner> corner = {};
 };
 
 struct PlotScene {
@@ -141,3 +146,13 @@ struct PlotLabel {
 
 // The numbers beside the axes, where paintPlot() puts them.
 QList<PlotLabel> plotAxisLabels(const QSizeF &size, const PlotScene &scene);
+
+// The box in a corner of the graph with the numbers at the trace, where
+// paintPlot() puts it. Its size depends on the function and the view, and not on
+// the point being read, so it stands still while the pointer moves.
+struct PlotReadOut {
+    QRectF box;
+    Qt::Corner corner;
+};
+// Nothing where there is no trace, or no number to show.
+std::optional<PlotReadOut> plotReadOut(const QSizeF &size, const PlotScene &scene);

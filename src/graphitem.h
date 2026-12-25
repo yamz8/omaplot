@@ -95,6 +95,7 @@ private:
     std::optional<Reading> m_reading;
     bool m_pointerMoved = false;
     bool m_viewHandled = false;
+    std::optional<Qt::Corner> m_corner; // that has the read-out, while there is one
 
     PlotView m_shown;
     ViewEase m_ease;
