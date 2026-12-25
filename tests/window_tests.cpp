@@ -293,18 +293,22 @@ private slots:
         open();
         type("x");
         key(Qt::Key_Return);
-        QCOMPARE(item("exportButton")->property("key").toString(), QString("E"));
+        QCOMPARE(item("exportButton")->property("key").toString(), QString("Ctrl+E"));
         const PlotView home = m_backend->view();
         key(Qt::Key_H);
         QVERIFY(!m_backend->functions()->functions().first().visible);
         key(Qt::Key_H);
-        key(Qt::Key_E);
-        QCOMPARE(m_picker->asked.size(), 1);
         key(Qt::Key_Minus);
         QVERIFY(m_backend->view().xMax > home.xMax);
         key(Qt::Key_0);
         QVERIFY(m_backend->view() == home);
-        type("s(|2");
+        key(Qt::Key_Plus);
+        QVERIFY(m_backend->view() != home);
+        key(Qt::Key_0);
+        key(Qt::Key_Equal);
+        QVERIFY(m_backend->view() != home);
+        key(Qt::Key_0);
+        key(Qt::Key_F);
         QVERIFY(!typing());
         QCOMPARE(count(), 1);
         QCOMPARE(text(0), QString("x"));
@@ -318,6 +322,120 @@ private slots:
         QCOMPARE(count(), 0);
         type("cos(x)");
         QCOMPARE(text(0), QString("cos(x)"));
+    }
+
+    void typingStartsAnotherFunction_data() {
+        QTest::addColumn<QByteArray>("typed");
+        for (const char *typed : {"cos(x)", "e^x", "exp(x)", "x^2", "(x+1)", "2x", "|x|", "sin 2x", ".5x", "9 - x", "S", "E^x"})
+            QTest::newRow(typed) << QByteArray(typed);
+    }
+    void typingStartsAnotherFunction() {
+        QFETCH(QByteArray, typed);
+        // Right after a start with a function on the command line.
+        open({"x / 3"});
+        const PlotView view = m_backend->view();
+        type(typed);
+        QVERIFY(typing());
+        QCOMPARE(count(), 2);
+        QCOMPARE(text(0), QString("x / 3"));
+        QCOMPARE(text(1), QString(typed));
+        QCOMPARE(m_backend->selected(), 1);
+        auto *field = items("expression").at(1);
+        QVERIFY(field->hasActiveFocus());
+        QCOMPARE(field->property("text").toString(), QString(typed));
+        QCOMPARE(field->property("cursorPosition").toInt(), int(typed.size()));
+        QVERIFY(m_picker->asked.isEmpty());
+        QVERIFY(m_backend->view() == view);
+        // The next one, too, and each is one step to undo.
+        key(Qt::Key_Return);
+        type(typed);
+        QCOMPARE(count(), 3);
+        QCOMPARE(text(2), QString(typed));
+        key(Qt::Key_Return);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(count(), 2);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(count(), 1);
+    }
+
+    void commandsStayCommandsBesideAFunction() {
+        open({"x"});
+        QSignalSpy quits(m_engine.get(), &QQmlEngine::quit);
+        const auto visible = [this] { return m_backend->functions()->functions().first().visible; };
+        const PlotView home = m_backend->view();
+        for (const Qt::KeyboardModifiers held : {Qt::NoModifier, Qt::ShiftModifier}) {
+            QTest::keyClick(m_window, Qt::Key_H, held);
+            QVERIFY(!visible());
+            QTest::keyClick(m_window, Qt::Key_H, held);
+            QVERIFY(visible());
+            m_backend->zoomAt(2, 0, 0);
+            const PlotView zoomed = m_backend->view();
+            QTest::keyClick(m_window, Qt::Key_F, held);
+            QVERIFY(m_backend->view() != zoomed);
+            const int before = quits.count();
+            QTest::keyClick(m_window, Qt::Key_Q, held);
+            QCOMPARE(quits.count(), before + 1);
+            key(Qt::Key_0);
+            QVERIFY(m_backend->view() == home);
+        }
+        for (const Qt::Key zoom : {Qt::Key_Plus, Qt::Key_Minus, Qt::Key_Equal}) {
+            key(zoom);
+            QVERIFY(m_backend->view() != home);
+            key(Qt::Key_0);
+        }
+        // Nor do these begin anything, or these with Ctrl or Alt.
+        type(")*/^,");
+        QTest::sendKeyEvent(QTest::Click, m_window, Qt::Key_unknown, QStringLiteral("\u2212"), Qt::NoModifier);
+        QTest::keyClick(m_window, Qt::Key_X, Qt::AltModifier);
+        QTest::keyClick(m_window, Qt::Key_X, Qt::ControlModifier);
+        QCOMPARE(count(), 1);
+        QVERIFY(!typing());
+        QVERIFY(m_picker->asked.isEmpty());
+        QTest::keyClick(m_window, Qt::Key_E, Qt::ControlModifier);
+        QCOMPARE(m_picker->asked.size(), 1);
+        QCOMPARE(count(), 1);
+
+        // Behind the help nothing starts.
+        for (const Qt::Key opens : {Qt::Key_Question, Qt::Key_F1}) {
+            key(opens);
+            type("x2e");
+            QVERIFY(help()->property("opened").toBool());
+            key(Qt::Key_Escape);
+            QCOMPARE(count(), 1);
+        }
+        // In a field it is typed there.
+        key(Qt::Key_Return);
+        type("+e2");
+        QCOMPARE(count(), 1);
+        QCOMPARE(text(0), QString("x+e2"));
+        QCOMPARE(m_picker->asked.size(), 1);
+    }
+
+    void typingAnotherInOtherLanguages() {
+        QVERIFY(write(m_dir->filePath("language"), "da\n"));
+        open({"x"});
+        QTRY_COMPARE(item("hint")->property("text").toString(), QString("Skriv: tilføj, Return: redigér, Tab: næste"));
+        look("one-da");
+        type("e^x");
+        QCOMPARE((QStringList{text(0), text(1)}), (QStringList{"x", "e^x"}));
+        key(Qt::Key_F1);
+        m_window->resize(640, 460);
+        QTRY_COMPARE(m_window->height(), 460);
+        look("help-da-small");
+        for (int i = 0; i < 40; ++i)
+            key(Qt::Key_Down);
+        look("help-da-small-end");
+        auto *flick = help()->property("contentItem").value<QQuickItem *>();
+        QCOMPARE(flick->property("contentY").toReal(), flick->property("contentHeight").toReal() - flick->height());
+        key(Qt::Key_F1);
+        key(Qt::Key_Return);
+        QVERIFY(write(m_dir->filePath("language"), "ar\n"));
+        QTRY_VERIFY(item("sidebar")->mapToScene({}).x() > item("graph")->mapToScene({}).x());
+        type("|x|");
+        QVERIFY(typing());
+        QCOMPARE(count(), 3);
+        QCOMPARE(text(2), QString("|x|"));
+        look("another-ar");
     }
 
     void typingInOtherLanguages() {
@@ -462,7 +580,7 @@ private slots:
         QTest::keyClick(m_window, Qt::Key_Minus, Qt::KeypadModifier);
         QVERIFY(span() > before);
 
-        key(Qt::Key_E);
+        QTest::keyClick(m_window, Qt::Key_E, Qt::ControlModifier);
         QCOMPARE(m_picker->asked.size(), 1);
 
         key(Qt::Key_Delete);
@@ -1030,7 +1148,7 @@ private slots:
         click(item("exportButton"));
         QCOMPARE(m_picker->asked, QList<QUrl>{QUrl::fromLocalFile("graph.png")});
         // No answer came, and asking again still works.
-        key(Qt::Key_E);
+        QTest::keyClick(m_window, Qt::Key_E, Qt::ControlModifier);
         QCOMPARE(m_picker->asked.size(), 2);
 
         auto *notice = item("notice");

@@ -24,8 +24,8 @@ ApplicationWindow {
     // to the graph.
     readonly property bool typing: activeFocusItem instanceof TextField
     readonly property bool onGraph: !typing && !help.opened
-    // With nothing to act on, the letters that are shortcuts are free to begin
-    // the first function instead.
+    // With nothing to act on, the letters and signs that are shortcuts are free to
+    // begin the first function instead.
     readonly property bool empty: backend.functions.count === 0
 
     readonly property FunctionRow currentRow: list.currentItem as FunctionRow
@@ -88,7 +88,7 @@ ApplicationWindow {
     Shortcut { enabled: win.onGraph; sequences: ["Return", "Enter"]; autoRepeat: false; onActivated: win.empty ? invitation.pick() : win.edit(backend.selected) }
     Shortcut { enabled: win.onGraph; sequence: "Tab"; onActivated: win.step(1) }
     Shortcut { enabled: win.onGraph; sequence: "Shift+Tab"; onActivated: win.step(-1) }
-    Shortcut { enabled: win.onGraph && !win.empty; sequence: "H"; autoRepeat: false; onActivated: backend.toggleFunction(backend.selected) }
+    Shortcut { enabled: win.onGraph && !win.empty; sequences: ["H", "Shift+H"]; autoRepeat: false; onActivated: backend.toggleFunction(backend.selected) }
     Shortcut { enabled: win.onGraph; sequences: ["Delete", "Backspace"]; autoRepeat: false; onActivated: win.remove(backend.selected) }
     // The arrows move what is seen, so the graph itself goes the other way.
     Shortcut { enabled: win.onGraph; sequence: "Left"; onActivated: backend.pan(50, 0) }
@@ -98,14 +98,13 @@ ApplicationWindow {
     Shortcut { enabled: win.onGraph && !win.empty; sequence: "+"; onActivated: backend.zoom(1.25) }
     Shortcut { enabled: win.onGraph; sequence: "="; onActivated: backend.zoom(1.25) }
     Shortcut { enabled: win.onGraph && !win.empty; sequence: "-"; onActivated: backend.zoom(1 / 1.25) }
-    Shortcut { enabled: win.onGraph && !win.empty; sequence: "F"; autoRepeat: false; onActivated: backend.fitFunctions() }
+    Shortcut { enabled: win.onGraph && !win.empty; sequences: ["F", "Shift+F"]; autoRepeat: false; onActivated: backend.fitFunctions() }
     Shortcut { enabled: win.onGraph && !win.empty; sequence: "0"; onActivated: backend.resetView() }
     Shortcut { enabled: win.onGraph; sequence: "Home"; onActivated: backend.resetView() }
-    Shortcut { enabled: win.onGraph && !win.empty; sequence: "E"; autoRepeat: false; onActivated: backend.exportImage() }
     Shortcut { enabled: win.onGraph; sequences: [StandardKey.Undo]; onActivated: backend.functions.undo() }
     Shortcut { enabled: win.onGraph; sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; onActivated: backend.functions.redo() }
     Shortcut { enabled: win.onGraph && backend.message !== ""; sequence: "Escape"; onActivated: backend.dismissMessage() }
-    Shortcut { enabled: win.onGraph; sequence: "Q"; onActivated: Qt.quit() }
+    Shortcut { enabled: win.onGraph; sequences: win.empty ? ["Q"] : ["Q", "Shift+Q"]; onActivated: Qt.quit() }
     Shortcut { enabled: !win.typing; sequence: "?"; autoRepeat: false; onActivated: help.toggle() }
 
     Shortcut { sequence: "F1"; autoRepeat: false; onActivated: help.toggle() }
@@ -154,12 +153,15 @@ ApplicationWindow {
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        // Whatever a function can begin with begins one in an empty list. Only Q
-        // is left out, which quits. AltGr, which some keyboards need for the
-        // bar, is not one of the modifiers.
+        // Whatever a function can begin with begins one. In an empty list only Q is
+        // left out, which quits. Once there are functions, so are the other letters
+        // and signs that do something to them. AltGr, which some keyboards need for
+        // the bar, is not one of the modifiers.
+        readonly property var beginsFirst: /^[a-pr-z0-9.(|+\-\u2212\u2013\u221a\u221b\u03c0\u03c4]$/i
+        readonly property var beginsAnother: /^[a-egi-pr-z1-9.(|\u221a\u221b\u03c0\u03c4]$/i
         Keys.onPressed: event => {
-            if (win.empty && win.onGraph && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-                    && /^[a-pr-z0-9.(|+\-\u2212\u2013\u221a\u221b\u03c0\u03c4]$/i.test(event.text)) {
+            if (win.onGraph && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                    && (win.empty ? beginsFirst : beginsAnother).test(event.text)) {
                 win.addTyped(event.text)
                 event.accepted = true
             }
@@ -266,7 +268,7 @@ ApplicationWindow {
                         Layout.topMargin: 10
                         horizontalAlignment: Text.AlignLeft
                         text: win.typing ? qsTr("Return when you are done typing")
-                            : backend.functions.count > 0 ? qsTr("Return to edit, Tab for the next one")
+                            : backend.functions.count > 0 ? qsTr("Type to add, Return to edit, Tab for next")
                             : qsTr("Drag the graph to move it, scroll to zoom")
                         wrapMode: Text.Wrap
                         font.pixelSize: 13
@@ -283,7 +285,7 @@ ApplicationWindow {
                             objectName: "exportButton"
                             Layout.fillWidth: true
                             text: qsTr("Export image")
-                            key: win.typing || win.empty ? "Ctrl+E" : "E"
+                            key: "Ctrl+E"
                             onClicked: backend.exportImage()
                         }
                         QuietButton {

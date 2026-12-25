@@ -126,7 +126,7 @@ Popup {
                 Heading { Layout.topMargin: 0; text: qsTr("On the graph") }
                 Entries {
                     model: [
-                        { keys: qsTr("Type"), action: qsTr("Start a function when the list is empty") },
+                        { keys: qsTr("Type"), action: qsTr("Start a function") },
                         { keys: "Space", action: qsTr("Add a function") },
                         { keys: "Return", action: qsTr("Edit the selected function") },
                         { keys: "Tab  Shift+Tab", action: qsTr("Select the next or previous function") },
@@ -136,7 +136,6 @@ Popup {
                         { keys: "+  \u2212", action: qsTr("Zoom in or out") },
                         { keys: "F", action: qsTr("Fit the y axis to the functions") },
                         { keys: "0  Home", action: qsTr("Reset the view") },
-                        { keys: "E", action: qsTr("Export image") },
                         { keys: "Ctrl+Z", action: qsTr("Undo") },
                         { keys: "Ctrl+Shift+Z  Ctrl+Y", action: qsTr("Redo") },
                         { keys: "?", action: qsTr("Show or hide the shortcuts") },
