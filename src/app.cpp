@@ -11,12 +11,39 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "graphitem.h"
+#include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
 
-int runWindow(QGuiApplication &app, const QStringList &expressions) {
-    Q_UNUSED(expressions)
+namespace {
 
+// Whether one of a QML Shortcut's key sequences is this one. They are strings,
+// or the numbers of standard keys.
+bool answers(const QObject *shortcut, const QKeySequence &key) {
+    const QVariantList sequences = shortcut->property("sequences").toList() << shortcut->property("sequence");
+    for (const QVariant &sequence : sequences) {
+        if (sequence.typeId() == QMetaType::QString ? QKeySequence(sequence.toString()) == key
+                                                    : QKeySequence::keyBindings(QKeySequence::StandardKey(sequence.toInt())).contains(key))
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
+void prepareEngine(QQmlEngine &engine, Translator &translator, Theme &theme, Backend &backend) {
+    qmlRegisterType<GraphItem>("Omaplot", 1, 0, "GraphItem");
+    // Every qsTr() binding is re-evaluated when the Omarchy language changes,
+    // and then what C++ has translated.
+    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    QObject::connect(&translator, &Translator::changed, &backend, &Backend::retranslate);
+    engine.rootContext()->setContextProperty("translator", &translator);
+    engine.rootContext()->setContextProperty("theme", &theme);
+    engine.rootContext()->setContextProperty("backend", &backend);
+}
+
+int runWindow(QGuiApplication &app, const QStringList &expressions) {
     // Matches the window to omaplot.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
     // a run from build/, and needs qt6-svg's icon engine.
@@ -25,19 +52,17 @@ int runWindow(QGuiApplication &app, const QStringList &expressions) {
 
     QQuickStyle::setStyle("Material");
 
-    // Installed before anything is translated, and every qsTr() binding is
-    // re-evaluated when the Omarchy language changes.
+    // Installed before anything is translated.
     Translator translator;
     app.installTranslator(&translator);
 
     Theme theme;
-    Backend backend;
+    PortalFilePicker picker;
+    Backend backend(&theme, &picker);
+    backend.addExpressions(expressions);
 
     QQmlApplicationEngine engine;
-    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
-    engine.rootContext()->setContextProperty("translator", &translator);
-    engine.rootContext()->setContextProperty("theme", &theme);
-    engine.rootContext()->setContextProperty("backend", &backend);
+    prepareEngine(engine, translator, theme, backend);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -56,7 +81,7 @@ int runWindow(QGuiApplication &app, const QStringList &expressions) {
                 for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
                     if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
                         && shortcut->property("enabled").toBool()
-                        && QKeySequence(shortcut->property("sequence").toString()) == key) {
+                        && answers(shortcut, key)) {
                         QMetaObject::invokeMethod(shortcut, "activated");
                         break;
                     }

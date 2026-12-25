@@ -1,0 +1,634 @@
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "app.h"
+#include "backend.h"
+#include "filepicker.h"
+#include "graphitem.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+
+bool write(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+// The items with this objectName, in order. What a ListView makes isn't a
+// QObject child of the window, so findChild never finds it; walk the items
+// instead. Popups aren't items: find those with findChild.
+QList<QQuickItem *> items(QQuickItem *from, const QString &name) {
+    QList<QQuickItem *> found;
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            found << child;
+        found += items(child, name);
+    }
+    return found;
+}
+
+int pixelsNear(const QImage &image, const QColor &color) {
+    int count = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor pixel = image.pixelColor(x, y);
+            count += qAbs(pixel.red() - color.red()) + qAbs(pixel.green() - color.green())
+                         + qAbs(pixel.blue() - color.blue()) < 12;
+        }
+    }
+    return count;
+}
+
+// Never opens a dialog on the desktop the tests run on.
+class FakeFilePicker : public FilePicker {
+public:
+    QList<QUrl> asked;
+    void exportImage(const QUrl &suggestedUrl) override { asked << suggestedUrl; }
+};
+
+} // namespace
+
+// Drives the real window, with nothing of the desktop's own: a theme, a
+// language, and a session in a temp directory.
+class WindowTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { QQuickStyle::setStyle("Material"); }
+
+    void init() {
+        m_dir.reset(new QTemporaryDir);
+        QVERIFY(QDir(m_dir->path()).mkpath("theme"));
+        m_translator.reset(new Translator(m_dir->filePath("language")));
+        QCoreApplication::installTranslator(m_translator.get());
+        m_theme.reset(new Theme(m_dir->path()));
+        m_picker.reset(new FakeFilePicker);
+        m_warnings.clear();
+    }
+
+    void cleanup() {
+        m_engine.reset();
+        m_backend.reset();
+        m_picker.reset();
+        m_theme.reset();
+        m_translator.reset();
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+        QVERIFY2(m_warnings.isEmpty(), qPrintable(m_warnings.join('\n')));
+    }
+
+    void anEmptyListInvites() {
+        open();
+        QVERIFY(item("invitation")->isVisible());
+        look("empty");
+        key(Qt::Key_Return);
+        key(Qt::Key_Delete);
+        key(Qt::Key_H);
+        key(Qt::Key_Tab);
+        QVERIFY(!typing());
+        QCOMPARE(count(), 0);
+
+        // And with the mouse.
+        click(item("addButton"));
+        QVERIFY(typing());
+        QCOMPARE(count(), 1);
+        QVERIFY(!item("invitation")->isVisible());
+        look("typing-blank");
+        type("x");
+        click(items("remove").first());
+        QCOMPARE(count(), 0);
+        QVERIFY(!typing());
+        QVERIFY(item("invitation")->isVisible());
+    }
+
+    void typingAFunctionDrawsIt() {
+        open();
+        const QColor color = m_backend->curveColors().first().value<QColor>();
+        QCOMPARE(pixelsNear(grabGraph(), color), 0);
+        key(Qt::Key_Space);
+        QVERIFY(typing());
+        type("sin(x) / x");
+        QCOMPARE(text(0), QString("sin(x) / x"));
+        QVERIFY(m_backend->functions()->functions().first().expression.isValid());
+        look("typing");
+        QVERIFY(pixelsNear(grabGraph(), color) > 200);
+        key(Qt::Key_Return);
+        QVERIFY(!typing());
+        QCOMPARE(text(0), QString("sin(x) / x"));
+        // The keys belong to the graph again.
+        key(Qt::Key_H);
+        QCOMPARE(pixelsNear(grabGraph(), color), 0);
+        key(Qt::Key_H);
+        QVERIFY(pixelsNear(grabGraph(), color) > 200);
+    }
+
+    void shortcutLettersAreTypedInAField() {
+        open({"x"});
+        const PlotView view = m_backend->view();
+        key(Qt::Key_Return);
+        QVERIFY(typing());
+        const QByteArray typed = " + hqe0-=?";
+        type(typed);
+        key(Qt::Key_Home);
+        key(Qt::Key_Delete);
+        key(Qt::Key_End);
+        key(Qt::Key_Backspace);
+        key(Qt::Key_Left);
+        QCOMPARE(text(0), QString(typed.chopped(1)));
+        QCOMPARE(count(), 1);
+        QVERIFY(m_picker->asked.isEmpty());
+        QVERIFY(!help()->property("opened").toBool());
+        QVERIFY(m_backend->functions()->functions().first().visible);
+        QVERIFY(m_backend->view() == view);
+
+        // The field's own undo, not the list's.
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(typing());
+        QCOMPARE(count(), 1);
+        QVERIFY(text(0) != QString(typed.chopped(1)));
+        QCOMPARE(items("expression").first()->property("text").toString(), text(0));
+
+        // Export and help work from here too, and the cursor stays or returns.
+        QTest::keyClick(m_window, Qt::Key_E, Qt::ControlModifier);
+        QCOMPARE(m_picker->asked.size(), 1);
+        QVERIFY(typing());
+        key(Qt::Key_F1);
+        QTRY_VERIFY(help()->property("opened").toBool());
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(!help()->property("visible").toBool());
+        QTRY_VERIFY(typing());
+    }
+
+    void theGraphKeys() {
+        open({"x", "x^2", "x^3"});
+        QCOMPARE(m_backend->selected(), 2);
+        key(Qt::Key_Tab);
+        QCOMPARE(m_backend->selected(), 0);
+        key(Qt::Key_Tab);
+        QCOMPARE(m_backend->selected(), 1);
+        QTest::keyClick(m_window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(m_backend->selected(), 0);
+        QVERIFY(!typing());
+
+        key(Qt::Key_H);
+        QVERIFY(!m_backend->functions()->functions().at(0).visible);
+        key(Qt::Key_H);
+        QVERIFY(m_backend->functions()->functions().at(0).visible);
+
+        const PlotView home = m_backend->view();
+        key(Qt::Key_Right);
+        QVERIFY(m_backend->view().xMin > home.xMin);
+        key(Qt::Key_Left);
+        key(Qt::Key_Left);
+        QVERIFY(m_backend->view().xMin < home.xMin);
+        key(Qt::Key_0);
+        QVERIFY(m_backend->view() == home);
+        key(Qt::Key_Up);
+        QVERIFY(m_backend->view().yMin > home.yMin);
+        key(Qt::Key_Down);
+        key(Qt::Key_Down);
+        QVERIFY(m_backend->view().yMin < home.yMin);
+        key(Qt::Key_Home);
+        QVERIFY(m_backend->view() == home);
+
+        const auto span = [this] { return m_backend->view().xMax - m_backend->view().xMin; };
+        for (const auto &[in, modifiers] : {std::pair{Qt::Key_Plus, Qt::NoModifier}, {Qt::Key_Equal, Qt::NoModifier},
+                                            {Qt::Key_Plus, Qt::KeypadModifier}}) {
+            const double before = span();
+            QTest::keyClick(m_window, in, modifiers);
+            QVERIFY2(span() < before, qPrintable(QString("%1 %2").arg(in).arg(modifiers)));
+        }
+        double before = span();
+        key(Qt::Key_Minus);
+        QVERIFY(span() > before);
+        before = span();
+        QTest::keyClick(m_window, Qt::Key_Minus, Qt::KeypadModifier);
+        QVERIFY(span() > before);
+
+        key(Qt::Key_E);
+        QCOMPARE(m_picker->asked.size(), 1);
+
+        key(Qt::Key_Delete);
+        QCOMPARE(count(), 2);
+        key(Qt::Key_Backspace);
+        QCOMPARE(count(), 1);
+        QCOMPARE(text(0), QString("x^3"));
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(count(), 3);
+        QCOMPARE(m_backend->selected(), 0);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(count(), 2);
+
+        key(Qt::Key_Return);
+        QVERIFY(typing());
+        type("+1");
+        QCOMPARE(text(0), QString("x^2+1"));
+        key(Qt::Key_Escape);
+        QVERIFY(!typing());
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(items("expression").first()->property("text").toString(), QString("x^2"));
+    }
+
+    void quitting() {
+        open({"x"});
+        const auto quits = [this] {
+            // What Qt.quit() asks the engine for.
+            return std::make_unique<QSignalSpy>(m_engine.get(), &QQmlEngine::quit);
+        };
+        auto spy = quits();
+        key(Qt::Key_Q);
+        QCOMPARE(spy->count(), 1);
+        QTest::keyClick(m_window, Qt::Key_Q, Qt::ControlModifier);
+        QCOMPARE(spy->count(), 2);
+        key(Qt::Key_Return);
+        key(Qt::Key_Q);
+        QCOMPARE(spy->count(), 2);
+        QTest::keyClick(m_window, Qt::Key_Q, Qt::ControlModifier);
+        QCOMPARE(spy->count(), 3);
+        key(Qt::Key_F1);
+        QTRY_VERIFY(help()->property("opened").toBool());
+        QTest::keyClick(m_window, Qt::Key_Q, Qt::ControlModifier);
+        QCOMPARE(spy->count(), 4);
+    }
+
+    void helpOpensAndCloses() {
+        open({"x"});
+        for (const auto &[in, out] : {std::pair{Qt::Key_Question, Qt::Key_Question}, {Qt::Key_F1, Qt::Key_F1},
+                                      {Qt::Key_Question, Qt::Key_Escape}}) {
+            key(in);
+            QTRY_VERIFY(help()->property("opened").toBool());
+            // The keys behind it are off.
+            key(Qt::Key_Delete);
+            key(Qt::Key_Space);
+            QCOMPARE(count(), 1);
+            key(out);
+            QTRY_VERIFY(!help()->property("visible").toBool());
+        }
+        click(item("helpButton"));
+        QTRY_VERIFY(help()->property("opened").toBool());
+        look("help");
+
+        // The smallest window shows it all by scrolling.
+        m_window->resize(640, 460);
+        auto *flick = help()->property("contentItem").value<QQuickItem *>();
+        QTRY_VERIFY(flick->height() <= 460 && flick->property("contentHeight").toReal() > flick->height());
+        for (int i = 0; i < 40; ++i)
+            key(Qt::Key_Down);
+        look("help-small-end");
+        QCOMPARE(flick->property("contentY").toReal(), flick->property("contentHeight").toReal() - flick->height());
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(!help()->property("visible").toBool());
+        key(Qt::Key_Space);
+        QCOMPARE(count(), 2);
+    }
+
+    void aMistakeIsExplained() {
+        open();
+        key(Qt::Key_Space);
+        type("foo(x)");
+        auto *error = items("error").first();
+        // Not on every keystroke, only after a pause.
+        QVERIFY(!error->isVisible());
+        QTRY_VERIFY(error->isVisible());
+        QCOMPARE(error->property("text").toString(), m_backend->functions()->functions().first().expression.errorText());
+        QCOMPARE(error->property("color").value<QColor>(), m_theme->colors().value("red").value<QColor>());
+        look("typing-error");
+        // Fixed, it goes at once.
+        QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+        type("x");
+        QVERIFY(!error->isVisible());
+
+        // Leaving with a mistake in it shows it, too.
+        type("^");
+        key(Qt::Key_Return);
+        QTRY_VERIFY(error->isVisible());
+    }
+
+    void aBlankRowDisappears() {
+        open({"x"});
+        key(Qt::Key_Space);
+        QCOMPARE(count(), 2);
+        key(Qt::Key_Escape);
+        QTRY_COMPARE(count(), 1);
+        QVERIFY(!typing());
+        QCOMPARE(m_backend->selected(), 0);
+
+        // Also when the cursor goes to another row or the graph is clicked.
+        key(Qt::Key_Space);
+        type("  ");
+        key(Qt::Key_Up);
+        QTRY_COMPARE(count(), 1);
+        QVERIFY(typing());
+        key(Qt::Key_Return);
+        key(Qt::Key_Space);
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, center(item("graph")));
+        QVERIFY(!typing());
+        QTRY_COMPARE(count(), 1);
+
+        // Asking for help is no reason to lose it.
+        key(Qt::Key_Space);
+        key(Qt::Key_F1);
+        QTRY_VERIFY(help()->property("opened").toBool());
+        QTest::qWait(50);
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(!help()->property("visible").toBool());
+        QTRY_VERIFY(typing());
+        QCOMPARE(count(), 2);
+    }
+
+    void upAndDownBetweenFields() {
+        open({"1", "2", "3"});
+        key(Qt::Key_Return);
+        type("a");
+        key(Qt::Key_Up);
+        type("b");
+        key(Qt::Key_Up);
+        type("c");
+        key(Qt::Key_Up);
+        type("d");
+        key(Qt::Key_Down);
+        type("e");
+        QCOMPARE((QStringList{text(0), text(1), text(2)}), (QStringList{"1cd", "2be", "3a"}));
+        QCOMPARE(m_backend->selected(), 1);
+        // A click moves it as well, and one on the row beside the field ends it.
+        click(items("expression").at(2));
+        QCOMPARE(m_backend->selected(), 2);
+        QVERIFY(typing());
+        click(items("dot").at(0));
+        QVERIFY(!m_backend->functions()->functions().at(0).visible);
+        QVERIFY(typing());
+
+        // A row cleared out goes when the cursor moves on, which stays put in
+        // the row that moves up.
+        key(Qt::Key_Up);
+        QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+        key(Qt::Key_Delete);
+        key(Qt::Key_Down);
+        QTRY_COMPARE(count(), 2);
+        QVERIFY(typing());
+        type("f");
+        QCOMPARE(text(1), QString("3af"));
+        QCOMPARE(m_backend->selected(), 1);
+        key(Qt::Key_Return);
+        // Undone, it is back with what it said.
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(text(1), QString("2be"));
+        QCOMPARE(m_backend->selected(), 1);
+        QTRY_COMPARE(item("list")->property("currentIndex").toInt(), 1);
+    }
+
+    void aLongListScrollsToTheCursor() {
+        QStringList many;
+        for (int i = 1; i <= 40; ++i)
+            many << QString("x + %1").arg(i);
+        open(many);
+        auto *list = item("list");
+        const auto seen = [&] {
+            auto *current = list->property("currentItem").value<QQuickItem *>();
+            const QRectF at = current->mapRectToItem(list, QRectF({}, current->size()));
+            return at.top() >= -1 && at.bottom() <= list->height() + 1;
+        };
+        QTRY_VERIFY(seen());
+        key(Qt::Key_Tab);
+        QCOMPARE(m_backend->selected(), 0);
+        QTRY_VERIFY(seen());
+        key(Qt::Key_Space);
+        QVERIFY(typing());
+        QCOMPARE(m_backend->selected(), 40);
+        QTRY_VERIFY(seen());
+        type("x");
+        QCOMPARE(text(40), QString("x"));
+        // An error makes the last row taller, and is still seen whole.
+        type("^");
+        QTRY_VERIFY(items("error").last()->isVisible());
+        QTRY_VERIFY(seen());
+        look("long-list");
+    }
+
+    void cornersFollowTheWindows() {
+        // A Hyprland that rounds its windows.
+        const QString hyprctl = m_dir->filePath("hyprctl");
+        QVERIFY(write(hyprctl, "#!/bin/bash\necho '{\"int\": 10}'\n"));
+        QFile::setPermissions(hyprctl, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        m_theme.reset(new Theme(m_dir->path(), nullptr, hyprctl));
+        open({"x^2", "cos(x"});
+        QTRY_COMPARE(m_theme->radius(), 10);
+        QCOMPARE(m_backend->scene().style.radius, 10);
+        QCOMPARE(item("notice")->property("radius").toReal(), 10.);
+        emit m_picker->failed("No portal");
+        key(Qt::Key_Return);
+        look("rounded");
+    }
+
+    void theMouseMovesTheGraph() {
+        open({"x"});
+        key(Qt::Key_Return);
+        auto *graph = item("graph");
+        const QPoint start = center(graph);
+        const PlotView home = m_backend->view();
+        const double unit = 20 / graph->width();
+        QTest::mousePress(m_window, Qt::LeftButton, {}, start);
+        QVERIFY(!typing());
+        QTest::mouseMove(m_window, start + QPoint(30, 0));
+        QTest::mouseMove(m_window, start + QPoint(80, 40));
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, start + QPoint(80, 40));
+        QVERIFY(qAbs(m_backend->view().xMin - (home.xMin - 80 * unit)) < 1e-9);
+        QVERIFY(qAbs(m_backend->view().yMin - (home.yMin + 40 * unit)) < 1e-9);
+
+        const QPoint at = start + QPoint(70, -50);
+        const QPointF local = graph->mapFromScene(at);
+        const auto under = [&] { return m_backend->view().toValue(local, m_backend->graphSize()); };
+        const auto wheel = [&](Qt::KeyboardModifiers modifiers) {
+            QWheelEvent event(at, m_window->mapToGlobal(at), {}, {0, 120}, Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(m_window, &event);
+        };
+        const QPointF value = under();
+        PlotView before = m_backend->view();
+        wheel({});
+        QVERIFY(m_backend->view().xMax - m_backend->view().xMin < before.xMax - before.xMin);
+        QVERIFY(m_backend->view().yMax - m_backend->view().yMin < before.yMax - before.yMin);
+        before = m_backend->view();
+        wheel(Qt::ShiftModifier);
+        QVERIFY(m_backend->view().xMin != before.xMin);
+        QCOMPARE(m_backend->view().yMin, before.yMin);
+        before = m_backend->view();
+        wheel(Qt::ControlModifier);
+        QCOMPARE(m_backend->view().xMin, before.xMin);
+        QVERIFY(m_backend->view().yMin != before.yMin);
+        QVERIFY(qAbs(under().x() - value.x()) < 1e-9 && qAbs(under().y() - value.y()) < 1e-9);
+    }
+
+    void thePointerTraces() {
+        open({"x / 2", "x^"});
+        auto *graph = qobject_cast<GraphItem *>(item("graphItem"));
+        QVERIFY(graph);
+        const QPoint at = center(graph) + QPoint(100, 60);
+        QTest::mouseMove(m_window, at);
+        // The selected one has a mistake in it, so there is nothing to follow.
+        QVERIFY(!graph->scene().trace);
+        key(Qt::Key_Tab);
+        QTRY_VERIFY(graph->scene().trace);
+        const PlotScene scene = graph->scene();
+        QCOMPARE(scene.trace->curve, 0);
+        QVERIFY(qAbs(scene.view.toPixel({scene.trace->x, 0}, graph->size()).x() - graph->mapFromScene(at).x()) < 1e-6);
+        look("trace");
+        QTest::mouseMove(m_window, center(item("list")));
+        QTRY_VERIFY(!graph->scene().trace);
+    }
+
+    void exportReachesThePicker() {
+        open({"x"});
+        click(item("exportButton"));
+        QCOMPARE(m_picker->asked, QList<QUrl>{QUrl::fromLocalFile("graph.png")});
+        // No answer came, and asking again still works.
+        key(Qt::Key_E);
+        QCOMPARE(m_picker->asked.size(), 2);
+
+        auto *notice = item("notice");
+        QVERIFY(!notice->isVisible());
+        emit m_picker->exportSelected(QUrl::fromLocalFile(m_dir->filePath("graph.png")));
+        QVERIFY(notice->isVisible());
+        look("exported");
+        QImage image(m_dir->filePath("graph.png"));
+        QCOMPARE(image.size(), (item("graph")->size() * m_window->effectiveDevicePixelRatio()).toSize());
+        key(Qt::Key_Escape);
+        QVERIFY(!notice->isVisible());
+
+        key(Qt::Key_Return);
+        emit m_picker->exportSelected(
+            QUrl::fromLocalFile(m_dir->filePath("a folder that is not there/with a rather long name to see it wrap in the window.png")));
+        QVERIFY(notice->isVisible());
+        QVERIFY(typing());
+        look("export-failed");
+        click(item("dismiss"));
+        QVERIFY(!notice->isVisible());
+        QVERIFY(typing());
+    }
+
+    void followsTheLanguage() {
+        open({"x", "foo(x)"});
+        auto *error = items("error").at(1);
+        QTRY_VERIFY(error->isVisible());
+        const QString english = error->property("text").toString();
+        QCOMPARE(item("exportButton")->property("text").toString(), QString("Export image"));
+        QVERIFY(write(m_dir->filePath("language"), "da\n"));
+        QTRY_COMPARE(item("exportButton")->property("text").toString(), QString("Eksportér billede"));
+        QVERIFY(error->property("text").toString() != english);
+        QVERIFY(error->property("text").toString().startsWith("Ukendt"));
+        // Decimal commas on the axes.
+        QCOMPARE(qobject_cast<GraphItem *>(item("graphItem"))->scene().locale.decimalPoint(), QString(","));
+    }
+
+    void rightToLeftMirrorsTheSidebarOnly() {
+        open({"x"});
+        const QColor color = m_backend->curveColors().first().value<QColor>();
+        QVERIFY(item("sidebar")->mapToScene({}).x() < item("graph")->mapToScene({}).x());
+        const QImage before = grabGraph();
+        QVERIFY(write(m_dir->filePath("language"), "ar\n"));
+        QTRY_VERIFY(item("sidebar")->mapToScene({}).x() > item("graph")->mapToScene({}).x());
+        QTRY_VERIFY(items("dot").first()->mapToScene({}).x() > items("expression").first()->mapToScene({}).x());
+        QCOMPARE(item("graph")->mapToScene({}).x(), 0.);
+        // y = x still rises to the right.
+        const QImage after = grabGraph();
+        QCOMPARE(after.size(), before.size());
+        const QRect corner(after.width() * 3 / 4, 0, after.width() / 4, after.height() / 2);
+        QVERIFY(pixelsNear(after.copy(corner), color) > 50);
+        QCOMPARE(pixelsNear(after.copy(corner.translated(-corner.left(), 0)), color), 0);
+    }
+
+    void followsTheTheme() {
+        open({"x"});
+        QVERIFY(write(m_dir->filePath("theme/colors.toml"),
+                      "mode = \"light\"\naccent = \"#8811aa\"\nbackground = \"#fafafa\"\nforeground = \"#202020\"\n"
+                      "blue = \"#1144cc\"\nred = \"#cc1122\"\ngreen = \"#117722\"\n"));
+        QTRY_COMPARE(m_window->color(), QColor("#fafafa"));
+        const QColor color = m_backend->curveColors().first().value<QColor>();
+        const QImage image = grabGraph();
+        QVERIFY(pixelsNear(image, QColor("#fafafa")) > image.width() * image.height() / 2);
+        QVERIFY(pixelsNear(image, color) > 100);
+    }
+
+private:
+    void open(const QStringList &expressions = {}) {
+        m_backend.reset(new Backend(m_theme.get(), m_picker.get(), m_dir->filePath("session.json")));
+        m_backend->addExpressions(expressions);
+        m_engine.reset(new QQmlApplicationEngine);
+        connect(m_engine.get(), &QQmlEngine::warnings, this, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                m_warnings << error.toString();
+        });
+        prepareEngine(*m_engine, *m_translator, *m_theme, *m_backend);
+        m_engine->load(QUrl("qrc:/Main.qml"));
+        QVERIFY2(!m_engine->rootObjects().isEmpty(), qPrintable(m_warnings.join('\n')));
+        m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().first());
+        QVERIFY(m_window);
+        QVERIFY(QTest::qWaitForWindowExposed(m_window));
+        m_window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(m_window));
+        // The content shows once the size has settled.
+        QTRY_VERIFY(item("sidebar")->parentItem()->parentItem()->opacity() == 1);
+    }
+
+    QQuickItem *item(const QString &name) const { return items(name).value(0); }
+    // From the top down: a list view's own order is the one it made them in.
+    QList<QQuickItem *> items(const QString &name) const {
+        QList<QQuickItem *> found = ::items(m_window->contentItem(), name);
+        std::stable_sort(found.begin(), found.end(),
+                         [](QQuickItem *a, QQuickItem *b) { return a->mapToScene({}).y() < b->mapToScene({}).y(); });
+        return found;
+    }
+    QObject *help() const { return m_window->findChild<QObject *>("help"); }
+    int count() const { return m_backend->functions()->count(); }
+    QString text(int row) const { return m_backend->functions()->functions().at(row).text(); }
+    bool typing() const { return m_window->property("typing").toBool(); }
+
+    void key(Qt::Key key) { QTest::keyClick(m_window, key); }
+    void type(const QByteArray &text) {
+        for (const char c : text)
+            QTest::keyClick(m_window, c);
+    }
+    static QPoint center(QQuickItem *item) {
+        return item->mapToScene({item->width() / 2, item->height() / 2}).toPoint();
+    }
+    void click(QQuickItem *item) { QTest::mouseClick(m_window, Qt::LeftButton, {}, center(item)); }
+
+    QImage grabGraph() const {
+        auto *graph = item("graph");
+        const qreal ratio = m_window->effectiveDevicePixelRatio();
+        const QRectF at = graph->mapRectToScene(QRectF({}, graph->size()));
+        return m_window->grabWindow().copy(QRectF(at.topLeft() * ratio, at.size() * ratio).toRect());
+    }
+
+    // With OMAPLOT_LOOKS set to a directory, saves the window as it is now, for
+    // the moments a command can't reach, such as the cursor being in a field.
+    void look(const QString &name) const {
+        const QString directory = qEnvironmentVariable("OMAPLOT_LOOKS");
+        if (directory.isEmpty())
+            return;
+        QTest::qWait(400); // Let what is moving arrive.
+        m_window->grabWindow().save(directory + "/" + name + ".png");
+    }
+
+    std::unique_ptr<QTemporaryDir> m_dir;
+    std::unique_ptr<Translator> m_translator;
+    std::unique_ptr<Theme> m_theme;
+    std::unique_ptr<FakeFilePicker> m_picker;
+    std::unique_ptr<Backend> m_backend;
+    std::unique_ptr<QQmlApplicationEngine> m_engine;
+    QQuickWindow *m_window = nullptr;
+    QStringList m_warnings;
+};
+
+QTEST_MAIN(WindowTests)
+#include "window_tests.moc"

@@ -1,20 +1,138 @@
 #pragma once
 
 #include <QObject>
+#include <QSizeF>
+#include <QStringList>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantList>
 
+#include "functionlist.h"
+#include "plot.h"
+#include "session.h"
+
+class FilePicker;
+class Theme;
+
+// Everything the window shows and does, apart from where it puts it: the
+// functions, which one is selected, the visible range, the export, and keeping
+// it all between launches. Nothing here needs saving by hand.
 class Backend : public QObject {
     Q_OBJECT
-    Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(FunctionList *functions READ functions CONSTANT)
+    Q_PROPERTY(int selected READ selected WRITE select NOTIFY selectedChanged)
+    // By a function's colorIndex, modulo the length.
+    Q_PROPERTY(QVariantList curveColors READ curveColors NOTIFY styleChanged)
+    // The sentence to show over the graph, or empty.
+    Q_PROPERTY(QString message READ message NOTIFY messageChanged)
+    Q_PROPERTY(bool messageIsError READ messageIsError NOTIFY messageChanged)
+    Q_PROPERTY(QStringList functionNames READ functionNames CONSTANT)
+    Q_PROPERTY(QStringList constantNames READ constantNames CONSTANT)
 
 public:
-    explicit Backend(QObject *parent = nullptr) : QObject(parent) {}
+    // The theme and the picker are the caller's, and outlive this.
+    Backend(Theme *theme, FilePicker *picker, const QString &sessionPath = Session::defaultPath(),
+            QObject *parent = nullptr);
+    ~Backend() override;
 
-    int count() const { return m_count; }
-    Q_INVOKABLE void primaryAction();
+    FunctionList *functions() { return &m_functions; }
+    int selected() const { return m_selected; }
+    void select(int row);
+    QVariantList curveColors() const;
+    QString message() const;
+    bool messageIsError() const;
+    QStringList functionNames() const { return Expression::functionNames(); }
+    QStringList constantNames() const { return Expression::constantNames(); }
+
+    // Functions given on the command line, without those already in the list.
+    // Selects the last one.
+    void addExpressions(const QStringList &expressions);
+
+    Q_INVOKABLE int addFunction();
+    Q_INVOKABLE void removeFunction(int row);
+    Q_INVOKABLE void toggleFunction(int row);
+    // Selects the next or previous function, around the ends.
+    Q_INVOKABLE void step(int by);
+    // Clears away the rows left blank, except the one being typed in.
+    Q_INVOKABLE void removeBlankRows(int except = -1);
+
+    // What the graph shows right now, without a trace.
+    PlotScene scene() const;
+    // The selected function's place in scene().curves, or -1 if it isn't drawn.
+    int selectedCurve() const;
+    const PlotView &view() const { return m_view; }
+    QSizeF graphSize() const { return m_size; }
+
+    // The graph tells how much room it has and how fine its pixels are.
+    void setGraphSize(const QSizeF &size);
+    void setPixelRatio(qreal ratio) { m_pixelRatio = ratio; }
+    // Until this is called the first view follows the size, because a tiling
+    // window gets its real size only after it has opened.
+    Q_INVOKABLE void settleView();
+    Q_INVOKABLE void pan(qreal dx, qreal dy);
+    Q_INVOKABLE void zoom(qreal factor);
+    Q_INVOKABLE void zoomAt(qreal factor, qreal x, qreal y, bool horizontal = true, bool vertical = true);
+    Q_INVOKABLE void resetView();
+
+    Q_INVOKABLE void exportImage();
+    Q_INVOKABLE void dismissMessage();
+
+    // Writes the session now if anything changed since the last time.
+    void flush();
+
+public slots:
+    // Call after the language has changed.
+    void retranslate();
 
 signals:
-    void countChanged();
+    void selectedChanged();
+    void styleChanged();
+    void viewChanged();
+    void messageChanged();
+    // Anything that makes scene() look different.
+    void graphChanged();
 
 private:
-    int m_count = 0;
+    // Kept as what happened rather than as a sentence, so it follows a switch
+    // of language.
+    struct Notice {
+        enum Kind { None, Exported, UnknownFormat, InvalidSize, CannotRender, CannotWrite, PickerFailed };
+        Kind kind = None;
+        QString file;
+        QString detail;
+    };
+
+    void load();
+    void markChanged();
+    void updateStyle();
+    void setView(const PlotView &view);
+    void writeImage(const QUrl &url);
+    void show(const Notice &notice);
+
+    Theme *m_theme;
+    FilePicker *m_picker;
+    Session m_session;
+    FunctionList m_functions;
+    int m_selected = -1;
+    PlotStyle m_style;
+
+    PlotView m_view;
+    QSizeF m_size;
+    qreal m_pixelRatio = 1;
+    // The view the user last chose and the size it was chosen at. Every resize
+    // starts from it, so resizing back and forth adds up no error.
+    PlotView m_baseView;
+    QSizeF m_baseSize;
+    bool m_viewMoved = false;
+    bool m_viewSettled = false;
+
+    QString m_exportFolder;
+    Notice m_notice;
+    QTimer m_noticeTimeout;
+    bool m_saveFailed = false;
+    bool m_saveFailureDismissed = false;
+    QString m_saveFailure;
+
+    bool m_dirty = false;
+    QTimer m_saveDelay;
 };

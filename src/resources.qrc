@@ -1,6 +1,11 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="FunctionRow.qml">FunctionRow.qml</file>
+        <file alias="Graph.qml">Graph.qml</file>
+        <file alias="Help.qml">Help.qml</file>
+        <file alias="Notice.qml">Notice.qml</file>
+        <file alias="QuietButton.qml">QuietButton.qml</file>
         <file alias="omaplot.svg">../share/omaplot.svg</file>
         <file alias="skill.md">skill.md</file>
         <file alias="i18n/en.json">i18n/en.json</file>
