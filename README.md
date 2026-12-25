@@ -53,7 +53,7 @@ Just type: the first character starts a function. On an empty list you can also 
 
 The curve follows what you type, and appears, dimmed, even before the closing parenthesis. While what you are typing can't be read at all, the last curve stays on the graph, dimmed, until it can or you leave the field.
 
-Once there is a function, `F`, `H`, `0`, `+`, `−` and `=` are commands, so press Space first for a function that begins with one of them, such as `floor(x)` or `-x`. On an empty list they start a function too. `Q` always quits.
+Once there is a function, `F`, `H`, `0`, `+`, `-` and `=` are commands, but you can still just type a function that begins with one of them, such as `floor(x)` or `-x^2`: when the next character follows right away, the command is taken back. If you type slowly, press Space first. `Q` always quits.
 
 | Where | Key | Action |
 | --- | --- | --- |
