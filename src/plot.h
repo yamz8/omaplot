@@ -24,7 +24,7 @@ struct PlotCurve {
     std::function<double(double)> function;
     QColor color;
     bool selected = false; // drawn a little heavier, and on top
-    bool ghost = false;    // drawn dimmed: what was there before the text being typed stopped making sense
+    bool ghost = false;    // drawn dimmed: stands in for text being typed that can't be read yet
 };
 
 struct PlotStyle {
@@ -136,7 +136,8 @@ struct PlotTicks {
 PlotTicks plotTicks(double min, double max, double pixels, double spacing = 100);
 QString plotTickLabel(double value, double step, const QLocale &locale);
 
-// A coordinate read off the graph, to about a tenth of a pixel.
+// A coordinate read off the graph, to about a tenth of a pixel, or to three
+// digits when it is smaller than that would show. Only zero itself reads as 0.
 QString plotCoordinate(double value, double unitsPerPixel, const QLocale &locale);
 
 struct PlotLabel {
