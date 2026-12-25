@@ -101,6 +101,12 @@ public:
     // It is called with false to undo that and true to redo it, and must not
     // change the list or its history.
     void recordJump(const std::function<void(bool forward)> &replay);
+    // Remembers the functions and the history, for rewind() to make what was done
+    // since never have happened: unlike undo() it leaves nothing to redo, and it
+    // brings back the redo steps that were dropped. In between, functions may have
+    // been hidden and shown and jumps recorded, but nothing else.
+    void mark();
+    void rewind();
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
 
@@ -156,6 +162,11 @@ private:
 
     QList<Step> m_undo;
     QList<Step> m_redo;
+    struct {
+        QList<Function> functions;
+        QList<Step> undo;
+        QList<Step> redo;
+    } m_mark;
     // Whether the next setText on the last step's row continues that step.
     bool m_typing = false;
     // The row being typed in, which follows it when rows above come and go, the

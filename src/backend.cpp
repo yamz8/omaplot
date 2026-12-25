@@ -97,6 +97,7 @@ void Backend::select(int row) {
     if (row == m_selected)
         return;
     m_selected = row;
+    ++m_changes;
     emit selectedChanged();
     emit graphChanged();
 }
@@ -262,26 +263,35 @@ void Backend::setView(const PlotView &view, Motion motion) {
 
 // Shows a view far from this one, as one step to undo.
 void Backend::jumpTo(const PlotView &view, bool moved) {
-    struct Place {
-        PlotView view;
-        QSizeF size;
-        bool moved;
-    };
     const PlotView shown = m_view;
-    const Place before{m_baseView, m_baseSize, m_viewMoved};
+    const Place before = place();
     m_viewMoved = moved;
     setView(view, Motion::Eased);
     if (looksLike(shown, view))
         return;
-    m_functions.recordJump([this, before, after = Place{m_baseView, m_baseSize, moved}](bool forward) {
-        const Place &place = forward ? after : before;
-        m_viewMoved = place.moved;
-        // The window may have another size by now, and keeps the scale if so.
-        setView(place.size == m_size ? place.view : place.view.resized(place.size, m_size), Motion::Eased);
-        // Also when the user had already moved back there, since whether the view
-        // is saved may differ.
-        markChanged();
-    });
+    m_functions.recordJump([this, before, after = place()](bool forward) { goTo(forward ? after : before); });
+}
+
+void Backend::goTo(const Place &place) {
+    m_viewMoved = place.moved;
+    // The window may have another size by now, and keeps the scale if so.
+    setView(place.size == m_size ? place.view : place.view.resized(place.size, m_size), Motion::Eased);
+    // Also when the user had already moved back there, since whether the view
+    // is saved may differ.
+    markChanged();
+}
+
+void Backend::mark() {
+    m_mark = place();
+    m_functions.mark();
+}
+
+void Backend::rewind() {
+    goTo(m_mark);
+    // As it was, down to the size that later resizes start from.
+    m_baseView = m_mark.view;
+    m_baseSize = m_mark.size;
+    m_functions.rewind();
 }
 
 void Backend::moveBy(const QPointF &pixels, Motion motion) {
@@ -439,6 +449,7 @@ void Backend::load() {
 
 void Backend::markChanged() {
     m_dirty = true;
+    ++m_changes;
     // Not restarted, so a long drag is saved along the way.
     if (!m_saveDelay.isActive())
         m_saveDelay.start();

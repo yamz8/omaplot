@@ -179,6 +179,29 @@ void FunctionList::recordJump(const std::function<void(bool forward)> &replay) {
     tellHistory();
 }
 
+void FunctionList::mark() { m_mark = {m_functions, m_undo, m_redo}; }
+
+void FunctionList::rewind() {
+    if (m_mark.functions.size() != m_functions.size())
+        return;
+    bool toggled = false;
+    for (int row = 0; row < count(); ++row) {
+        const Function &was = m_mark.functions.at(row);
+        if (m_functions.at(row).visible != was.visible) {
+            toggle(row);
+            toggled = true;
+        }
+        // Or a line that says so would go and come back.
+        setOutOfView(row, was.outOfView);
+    }
+    m_undo = m_mark.undo;
+    m_redo = m_mark.redo;
+    m_typing = false;
+    tellHistory();
+    if (toggled)
+        emit changed();
+}
+
 void FunctionList::undo() {
     if (m_undo.isEmpty())
         return;

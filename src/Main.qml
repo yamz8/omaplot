@@ -68,6 +68,90 @@ ApplicationWindow {
             finish()
         backend.removeFunction(row)
     }
+    // How long after one key the next still belongs to the same typing, in
+    // milliseconds. Longer than most need to find the next key, because when it is
+    // too short a function silently loses its first character, and when it is too
+    // long there is only a character too many in the field, in plain sight.
+    property int typingPause: 750
+
+    // Beside a function, some characters that can begin another are commands. They
+    // act at once, and are kept here for as long as they may still turn out to have
+    // been typed: until the pause has passed or another kind of key is pressed.
+    Timer {
+        id: run
+        objectName: "run"
+        interval: win.typingPause
+
+        // The command character being pressed, until its command takes it.
+        property string pressed: ""
+        property string text: ""
+        // Whether one of them came twice, or was held. That is somebody zooming, and
+        // none of it is text, nor is more of the same.
+        property bool repeated: false
+        // The backend's count after the last command. If it has moved on, the mouse
+        // or another launch did something that must not be taken back.
+        property int changes: 0
+
+        function isLive() { return running && changes === backend.changes() }
+        function end() {
+            stop()
+            pressed = ""
+        }
+        // Sees every key pressed on the graph, before the shortcuts do.
+        function see(event) {
+            // On the way to a character such as "(" or "|".
+            if ([Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_AltGr, Qt.Key_Meta, Qt.Key_Mode_switch,
+                 Qt.Key_CapsLock, Qt.Key_NumLock].includes(event.key))
+                return
+            pressed = ""
+            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) {
+                end()
+            } else if (event.isAutoRepeat) {
+                repeated = true
+                if (running)
+                    restart()
+            } else if (content.commands.test(event.text)) {
+                pressed = event.text
+            } else if (!content.beginsAnother.test(event.text)) {
+                end()
+            }
+        }
+        // Runs the command of the character just pressed.
+        function command(act) {
+            const character = pressed
+            const live = isLive()
+            pressed = ""
+            // Not from a held key or another alphabet's letter, nor in an empty list,
+            // where "=" is a command and begins nothing.
+            if (character === "" || win.empty) {
+                act()
+                if (live)
+                    changes = backend.changes()
+                return
+            }
+            if (live && text.toLowerCase().includes(character.toLowerCase())) {
+                repeated = true
+            } else if (live && !repeated) {
+                text += character
+            } else {
+                text = character
+                repeated = false
+                backend.mark()
+            }
+            act()
+            changes = backend.changes()
+            restart()
+        }
+        // The characters that were typed after all, whose commands are taken back.
+        function takeBack() {
+            if (!isLive() || repeated)
+                return ""
+            backend.rewind()
+            return text
+        }
+    }
+    onOnGraphChanged: run.end()
+
     // Later than the cursor leaving a field, which can be in the middle of
     // going to another one.
     function sweep() {
@@ -88,18 +172,18 @@ ApplicationWindow {
     Shortcut { enabled: win.onGraph; sequences: ["Return", "Enter"]; autoRepeat: false; onActivated: win.empty ? invitation.pick() : win.edit(backend.selected) }
     Shortcut { enabled: win.onGraph; sequence: "Tab"; onActivated: win.step(1) }
     Shortcut { enabled: win.onGraph; sequence: "Shift+Tab"; onActivated: win.step(-1) }
-    Shortcut { enabled: win.onGraph && !win.empty; sequences: ["H", "Shift+H"]; autoRepeat: false; onActivated: backend.toggleFunction(backend.selected) }
+    Shortcut { enabled: win.onGraph && !win.empty; sequences: ["H", "Shift+H"]; autoRepeat: false; onActivated: run.command(() => backend.toggleFunction(backend.selected)) }
     Shortcut { enabled: win.onGraph; sequences: ["Delete", "Backspace"]; autoRepeat: false; onActivated: win.remove(backend.selected) }
     // The arrows move what is seen, so the graph itself goes the other way.
     Shortcut { enabled: win.onGraph; sequence: "Left"; onActivated: backend.pan(50, 0) }
     Shortcut { enabled: win.onGraph; sequence: "Right"; onActivated: backend.pan(-50, 0) }
     Shortcut { enabled: win.onGraph; sequence: "Up"; onActivated: backend.pan(0, 50) }
     Shortcut { enabled: win.onGraph; sequence: "Down"; onActivated: backend.pan(0, -50) }
-    Shortcut { enabled: win.onGraph && !win.empty; sequence: "+"; onActivated: backend.zoom(1.25) }
-    Shortcut { enabled: win.onGraph; sequence: "="; onActivated: backend.zoom(1.25) }
-    Shortcut { enabled: win.onGraph && !win.empty; sequence: "-"; onActivated: backend.zoom(1 / 1.25) }
-    Shortcut { enabled: win.onGraph && !win.empty; sequences: ["F", "Shift+F"]; autoRepeat: false; onActivated: backend.fitFunctions() }
-    Shortcut { enabled: win.onGraph && !win.empty; sequence: "0"; onActivated: backend.resetView() }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "+"; onActivated: run.command(() => backend.zoom(1.25)) }
+    Shortcut { enabled: win.onGraph; sequence: "="; onActivated: run.command(() => backend.zoom(1.25)) }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "-"; onActivated: run.command(() => backend.zoom(1 / 1.25)) }
+    Shortcut { enabled: win.onGraph && !win.empty; sequences: ["F", "Shift+F"]; autoRepeat: false; onActivated: run.command(() => backend.fitFunctions()) }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "0"; onActivated: run.command(() => backend.resetView()) }
     Shortcut { enabled: win.onGraph; sequence: "Home"; onActivated: backend.resetView() }
     Shortcut { enabled: win.onGraph; sequences: [StandardKey.Undo]; onActivated: backend.functions.undo() }
     Shortcut { enabled: win.onGraph; sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; onActivated: backend.functions.redo() }
@@ -159,10 +243,19 @@ ApplicationWindow {
         // the bar, is not one of the modifiers.
         readonly property var beginsFirst: /^[a-pr-z0-9.(|+\-\u2212\u2013\u221a\u221b\u03c0\u03c4]$/i
         readonly property var beginsAnother: /^[a-egi-pr-z1-9.(|\u221a\u221b\u03c0\u03c4]$/i
+        // Those other letters and signs, whose shortcuts run through run.command().
+        // A typographic minus has no shortcut and does nothing by itself, but it is
+        // still the beginning of what follows it.
+        readonly property var commands: /^[fh0+=\-\u2212\u2013]$/i
+        readonly property var typographicMinus: /^[\u2212\u2013]$/
         Keys.onPressed: event => {
-            if (win.onGraph && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-                    && (win.empty ? beginsFirst : beginsAnother).test(event.text)) {
-                win.addTyped(event.text)
+            if (!win.onGraph || event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                return
+            if ((win.empty ? beginsFirst : beginsAnother).test(event.text)) {
+                win.addTyped(run.takeBack() + event.text)
+                event.accepted = true
+            } else if (typographicMinus.test(event.text)) {
+                run.command(() => {})
                 event.accepted = true
             }
         }
@@ -323,6 +416,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     focus: true
                     onPressed: win.finish()
+                    // It has the focus whenever the keys are the graph's.
+                    Keys.onShortcutOverride: event => run.see(event)
                 }
                 Notice {
                     objectName: "notice"

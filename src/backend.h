@@ -93,6 +93,16 @@ public:
     Q_INVOKABLE void fitFunctions();
     Q_INVOKABLE void resetView();
 
+    // A key that zooms, jumps or hides a function acts at once, and may then turn
+    // out to have been the first character of a function. The window marks the
+    // state before such keys, and rewind() makes it as if they were never pressed,
+    // also for undo and redo. Only meant for when changes() is still what it was
+    // after the last of them: what was done by other means is not to be taken back.
+    Q_INVOKABLE void mark();
+    Q_INVOKABLE void rewind();
+    // Counts what is done to the functions, the selection and the view.
+    Q_INVOKABLE int changes() const { return m_changes; }
+
     Q_INVOKABLE void exportImage();
     Q_INVOKABLE void dismissMessage();
 
@@ -127,7 +137,15 @@ private:
     void load();
     void markChanged();
     void updateStyle();
+    // A view, the size it was chosen at, and whether it is the user's own.
+    struct Place {
+        PlotView view;
+        QSizeF size;
+        bool moved = false;
+    };
+    Place place() const { return {m_baseView, m_baseSize, m_viewMoved}; }
     enum class Motion { Immediate, Eased };
+    void goTo(const Place &place);
     void setView(const PlotView &view, Motion motion);
     void jumpTo(const PlotView &view, bool moved);
     void moveBy(const QPointF &pixels, Motion motion);
@@ -152,6 +170,8 @@ private:
     // Whether the view is the user's own, to save and to keep through a resize.
     bool m_viewMoved = false;
     bool m_viewSettled = false;
+    Place m_mark;
+    int m_changes = 0;
     QTimer m_rest;
     int m_lookups = 0;
 

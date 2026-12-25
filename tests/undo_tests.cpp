@@ -169,6 +169,72 @@ private slots:
         QVERIFY(list()->functions().first().visible);
     }
 
+    void rewindingLeavesNoTrace() {
+        create({"x^2", "x"});
+        m_backend->pan(30, 40);
+        m_backend->fitFunctions();
+        m_backend->toggleFunction(0);
+        list()->undo();
+        const PlotView view = m_backend->view();
+        const auto everything = [&] {
+            m_backend->flush();
+            return saved();
+        };
+        const QJsonObject before = everything();
+        const QList<std::function<void()>> keys{[&] { m_backend->zoom(1.25); }, [&] { m_backend->resetView(); },
+                                                [&] { m_backend->fitFunctions(); }, [&] { m_backend->toggleFunction(1); }};
+        // Each alone, and then all of them.
+        for (int i = 0; i <= keys.size(); ++i) {
+            m_backend->mark();
+            for (int j = 0; j < keys.size(); ++j)
+                if (i == j || i == keys.size())
+                    keys.at(j)();
+            m_backend->rewind();
+            QVERIFY(m_backend->view() == view);
+            QCOMPARE(everything(), before);
+            // Both what can be undone and what could be redone.
+            list()->redo();
+            QVERIFY(!list()->canRedo());
+            QVERIFY(!list()->functions().at(0).visible);
+            list()->undo();
+            list()->undo();
+            QVERIFY(m_backend->view() != view);
+            list()->redo();
+            QVERIFY(m_backend->view() == view);
+        }
+    }
+
+    void rewindingAFullHistoryLosesNoStep() {
+        create({"x"});
+        for (int i = 0; i < FunctionList::kHistoryLimit + 5; ++i)
+            m_backend->toggleFunction(0);
+        const int steps = undoSteps();
+        QCOMPARE(steps, FunctionList::kHistoryLimit);
+        m_backend->mark();
+        m_backend->toggleFunction(0);
+        m_backend->rewind();
+        QCOMPARE(undoSteps(), steps);
+    }
+
+    void rewindingAnUntouchedViewLeavesItUntouched() {
+        create({"x"});
+        m_backend->mark();
+        m_backend->zoom(1.25);
+        m_backend->rewind();
+        m_backend->flush();
+        QVERIFY(!saved().contains("view"));
+        // Also when the window has another size by then.
+        m_backend->pan(40, 0);
+        const PlotView view = m_backend->view();
+        m_backend->mark();
+        m_backend->zoom(1.25);
+        m_backend->setGraphSize({300, 500});
+        m_backend->rewind();
+        QVERIFY(m_backend->view() == view.resized(kSize, {300, 500}));
+        m_backend->setGraphSize(kSize);
+        QVERIFY(near(m_backend->view(), view));
+    }
+
     void movingByHandIsNoStep() {
         create({"x^2"});
         m_backend->pan(20, 30);
