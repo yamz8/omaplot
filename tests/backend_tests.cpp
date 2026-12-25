@@ -113,6 +113,60 @@ private slots:
         QVERIFY(backend.view() == PlotView::initial(kSize));
     }
 
+    void theViewFitsTheFunctions() {
+        const PlotView home = PlotView::initial(kSize);
+        PlotView fitted;
+        {
+            Backend backend(m_theme.get(), m_picker.get(), session());
+            backend.addExpressions({"x^2 + 20"});
+            backend.fitFunctions(); // No graph to fit them in yet.
+            backend.setGraphSize(kSize);
+            backend.settleView();
+            QVERIFY(backend.view() == home);
+
+            QSignalSpy moved(&backend, &Backend::viewChanged);
+            QSignalSpy repainted(&backend, &Backend::graphChanged);
+            backend.fitFunctions();
+            QCOMPARE(moved.count(), 1);
+            QCOMPARE(repainted.count(), 1);
+            fitted = backend.view();
+            QCOMPARE(fitted.xMin, home.xMin);
+            QCOMPARE(fitted.xMax, home.xMax);
+            // From its lowest point to where it leaves the view at the sides.
+            QVERIFY(fitted.yMin <= 20 && fitted.yMin > -20);
+            QVERIFY(fitted.yMax >= 120 && fitted.yMax < 160);
+        }
+
+        Backend backend(m_theme.get(), m_picker.get(), session());
+        backend.setGraphSize(kSize);
+        QVERIFY(backend.view() == fitted);
+        backend.resetView();
+        QVERIFY(backend.view() == home);
+    }
+
+    void onlyWhatIsDrawnIsFitted() {
+        const PlotView home = PlotView::initial(kSize);
+        {
+            Backend backend(m_theme.get(), m_picker.get(), session());
+            backend.setGraphSize(kSize);
+            backend.settleView();
+            backend.fitFunctions();
+            backend.addExpressions({"x^2 + 20", "sin("});
+            backend.toggleFunction(0);
+            backend.fitFunctions();
+            QVERIFY(backend.view() == home);
+            // Drawn, but without a value to show.
+            backend.addExpressions({"sqrt(-1 - x^2)"});
+            backend.fitFunctions();
+            QVERIFY(backend.view() == home);
+            QVERIFY(backend.message().isEmpty());
+        }
+        // None of that was a view the user chose.
+        QFile file(session());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!QJsonDocument::fromJson(file.readAll()).object().contains("view"));
+    }
+
     void theViewKeepsItsScaleOnceSettled() {
         Backend backend(m_theme.get(), m_picker.get(), session());
         // The size a tiling window opens with, and the one it gets.

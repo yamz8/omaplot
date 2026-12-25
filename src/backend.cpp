@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "filepicker.h"
+#include "fit.h"
 #include "theme.h"
 
 namespace {
@@ -202,6 +203,19 @@ void Backend::zoomAt(qreal factor, qreal x, qreal y, bool horizontal, bool verti
         return;
     m_viewMoved = true;
     setView(m_view.zoomed(factor, {x, y}, m_size, horizontal, vertical));
+}
+
+void Backend::fitFunctions() {
+    const QList<PlotCurve> curves = scene().curves;
+    if (m_size.isEmpty() || curves.isEmpty())
+        return;
+    const PlotView fitted = fitView(m_view, curves, m_size);
+    // A function without a value anywhere in view, such as sqrt(-1), leaves
+    // the view as it was, and that doesn't count as the user moving it.
+    if (fitted == m_view)
+        return;
+    m_viewMoved = true;
+    setView(fitted);
 }
 
 void Backend::resetView() {

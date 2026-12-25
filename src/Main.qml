@@ -78,6 +78,7 @@ ApplicationWindow {
     Shortcut { enabled: win.onGraph; sequence: "Down"; onActivated: backend.pan(0, -50) }
     Shortcut { enabled: win.onGraph; sequences: ["+", "="]; onActivated: backend.zoom(1.25) }
     Shortcut { enabled: win.onGraph; sequence: "-"; onActivated: backend.zoom(1 / 1.25) }
+    Shortcut { enabled: win.onGraph; sequence: "F"; autoRepeat: false; onActivated: backend.fitFunctions() }
     Shortcut { enabled: win.onGraph; sequences: ["0", "Home"]; onActivated: backend.resetView() }
     Shortcut { enabled: win.onGraph; sequence: "E"; autoRepeat: false; onActivated: backend.exportImage() }
     Shortcut { enabled: win.onGraph; sequences: [StandardKey.Undo]; onActivated: backend.functions.undo() }
@@ -224,10 +225,12 @@ ApplicationWindow {
                         font.pixelSize: 13
                         color: Qt.alpha(theme.foreground, 0.7)
                     }
-                    RowLayout {
+                    // One to a row, like the button that adds a function: side by
+                    // side, the first one's key reads as part of the second.
+                    ColumnLayout {
                         Layout.fillWidth: true
                         Layout.margins: 8
-                        spacing: 4
+                        spacing: 0
 
                         QuietButton {
                             objectName: "exportButton"
@@ -238,6 +241,7 @@ ApplicationWindow {
                         }
                         QuietButton {
                             objectName: "helpButton"
+                            Layout.fillWidth: true
                             text: qsTr("Help")
                             key: win.typing ? "F1" : "?"
                             onClicked: help.toggle()

@@ -136,7 +136,7 @@ private slots:
         const PlotView view = m_backend->view();
         key(Qt::Key_Return);
         QVERIFY(typing());
-        const QByteArray typed = " + hqe0-=?";
+        const QByteArray typed = " + hqef0-=?";
         type(typed);
         key(Qt::Key_Home);
         key(Qt::Key_Delete);
@@ -198,6 +198,14 @@ private slots:
         key(Qt::Key_Down);
         QVERIFY(m_backend->view().yMin < home.yMin);
         key(Qt::Key_Home);
+        QVERIFY(m_backend->view() == home);
+
+        // x^2 and x^3 leave the first view through its top.
+        key(Qt::Key_F);
+        QVERIFY(m_backend->view().yMax > home.yMax);
+        QCOMPARE(m_backend->view().xMin, home.xMin);
+        QCOMPARE(m_backend->view().xMax, home.xMax);
+        key(Qt::Key_0);
         QVERIFY(m_backend->view() == home);
 
         const auto span = [this] { return m_backend->view().xMax - m_backend->view().xMin; };

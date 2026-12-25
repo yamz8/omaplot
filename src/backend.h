@@ -72,6 +72,9 @@ public:
     Q_INVOKABLE void pan(qreal dx, qreal dy);
     Q_INVOKABLE void zoom(qreal factor);
     Q_INVOKABLE void zoomAt(qreal factor, qreal x, qreal y, bool horizontal = true, bool vertical = true);
+    // Shows the drawn functions' heights over the x range in view. Does nothing
+    // when there are none.
+    Q_INVOKABLE void fitFunctions();
     Q_INVOKABLE void resetView();
 
     Q_INVOKABLE void exportImage();

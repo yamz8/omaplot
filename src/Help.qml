@@ -126,6 +126,7 @@ Popup {
                         { keys: "Delete  Backspace", action: qsTr("Remove the selected function") },
                         { keys: "\u2190  \u2192  \u2191  \u2193", action: qsTr("Move the graph") },
                         { keys: "+  \u2212", action: qsTr("Zoom in or out") },
+                        { keys: "F", action: qsTr("Fit the view to the functions") },
                         { keys: "0  Home", action: qsTr("Reset the view") },
                         { keys: "E", action: qsTr("Export image") },
                         { keys: "Ctrl+Z", action: qsTr("Undo") },
