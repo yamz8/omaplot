@@ -1,0 +1,600 @@
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QPainter>
+#include <QSvgRenderer>
+#include <QTemporaryDir>
+#include <QXmlStreamReader>
+#include <QtTest>
+#include <cmath>
+#include <limits>
+
+#include "plot.h"
+
+namespace {
+
+using Function = std::function<double(double)>;
+
+const QSizeF canvas(800, 600);
+const QLocale english(QLocale::English, QLocale::UnitedStates);
+const QLocale danish(QLocale::Danish, QLocale::Denmark);
+const double pi = std::acos(-1);
+
+PlotScene sceneOf(const QList<Function> &functions, const QSizeF &size = canvas, PlotStyle style = PlotStyle::dark()) {
+    PlotScene scene;
+    scene.view = PlotView::initial(size);
+    scene.style = style;
+    scene.locale = english;
+    for (const Function &function : functions)
+        scene.curves.append({function, style.curveColors.at(scene.curves.size() % style.curveColors.size()), false});
+    return scene;
+}
+
+QList<QPolygonF> sampled(const Function &function, const PlotView &view = PlotView::initial(canvas)) {
+    return sampleCurve(function, view, canvas);
+}
+
+// The tallest single stroke that crosses the middle of the view.
+double tallestStroke(const QList<QPolygonF> &lines) {
+    double tallest = 0;
+    for (const QPolygonF &line : lines)
+        for (int i = 1; i < line.size(); ++i)
+            if (std::min(line[i - 1].y(), line[i].y()) < 0 && std::max(line[i - 1].y(), line[i].y()) > canvas.height())
+                tallest = std::max(tallest, std::abs(line[i].y() - line[i - 1].y()));
+    return tallest;
+}
+
+int count(const QImage &image, const QColor &color) {
+    int found = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            found += image.pixelColor(x, y) == color;
+    return found;
+}
+
+} // namespace
+
+class PlotTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void ticksStepByOneTwoFive_data();
+    void ticksStepByOneTwoFive();
+    void ticksAreExactAndCoverTheRange();
+    void ticksOfAnImpossibleRangeAreEmpty();
+    void tickLabels_data();
+    void tickLabels();
+    void coordinatesRoundToThePixel();
+    void labelsNeverOverlapOrLeaveTheView();
+    void zeroIsShownOnce();
+    void pixelsAndValuesRoundTrip();
+    void initialViewIsSquare();
+    void zoomKeepsItsAnchor();
+    void zoomRespectsItsLimits();
+    void panFollowsThePointer();
+    void resizeKeepsTheScale();
+    void breaksAtAsymptotes();
+    void breaksAtSteps();
+    void steepCurvesStayConnected_data();
+    void steepCurvesStayConnected();
+    void reachesTheEdgeOfTheDomain();
+    void aMissingPointIsNoGap();
+    void fastOscillationFillsABand();
+    void coordinatesStayFiniteAndSmall();
+    void curveColorsAreReadableAndDistinct();
+    void selectedCurveIsHeavierAndOnTop();
+    void traceMarksThePointInsideTheView();
+    void exportsPng();
+    void exportsSvg();
+    void failedExportLeavesNothingBehind();
+    void failedExportKeepsTheOldFile();
+    void refusesOtherSuffixesAndSizes();
+    void paintsQuickly();
+    void looks();
+};
+
+void PlotTests::ticksStepByOneTwoFive_data() {
+    QTest::addColumn<double>("min");
+    QTest::addColumn<double>("max");
+    QTest::addColumn<double>("pixels");
+    QTest::addColumn<double>("step");
+    QTest::newRow("ones") << -10. << 10. << 2000. << 1.;
+    QTest::newRow("twos") << -10. << 10. << 1000. << 2.;
+    QTest::newRow("fives") << -10. << 10. << 400. << 5.;
+    QTest::newRow("tenths") << 0. << 1. << 1000. << .1;
+    QTest::newRow("tiny") << 0. << 1e-9 << 1000. << 1e-10;
+    QTest::newRow("huge") << -5e8 << 5e8 << 1000. << 1e8;
+}
+
+void PlotTests::ticksStepByOneTwoFive() {
+    QFETCH(double, min);
+    QFETCH(double, max);
+    QFETCH(double, pixels);
+    QTEST(plotTicks(min, max, pixels).step, "step");
+}
+
+void PlotTests::ticksAreExactAndCoverTheRange() {
+    const PlotTicks ticks = plotTicks(-.25, .4, 650);
+    QCOMPARE(ticks.major, QList<double>({-.2, -.1, 0, .1, .2, .3, .4}));
+    QVERIFY(!std::signbit(ticks.major.at(2)));
+    QVERIFY(ticks.minor.contains(.02));
+    QVERIFY(ticks.minor.contains(-.24));
+    for (double tick : ticks.major)
+        QVERIFY(!ticks.minor.contains(tick));
+    // Whatever the zoom, lines are neither crowded nor sparse.
+    for (double span = 1e-9; span < 1e9; span *= 1.37) {
+        const double spacing = plotTicks(0, span, 1000).step / span * 1000;
+        QVERIFY2(spacing > 60 && spacing < 160, qPrintable(QString::number(spacing)));
+    }
+}
+
+void PlotTests::ticksOfAnImpossibleRangeAreEmpty() {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (const PlotTicks &ticks : {plotTicks(1, 1, 100), plotTicks(2, 1, 100), plotTicks(nan, 1, 100), plotTicks(0, 1, 0)})
+        QVERIFY(ticks.major.isEmpty() && ticks.minor.isEmpty());
+}
+
+void PlotTests::tickLabels_data() {
+    QTest::addColumn<double>("value");
+    QTest::addColumn<double>("step");
+    QTest::addColumn<QLocale>("locale");
+    QTest::addColumn<QString>("label");
+    QTest::newRow("whole") << 5. << 1. << english << "5";
+    QTest::newRow("negative") << -2.5 << .5 << english << "-2.5";
+    QTest::newRow("trimmed") << 1. << .05 << english << "1";
+    QTest::newRow("inner zero kept") << 100. << 20. << english << "100";
+    QTest::newRow("rounding noise") << .1 + .2 << .1 << english << "0.3";
+    QTest::newRow("negative zero") << -0. << 1. << english << "0";
+    QTest::newRow("almost zero") << -1e-17 << .1 << english << "0";
+    QTest::newRow("danish") << 2.5 << .5 << danish << "2,5";
+    QTest::newRow("danish thousands") << 2000. << 1000. << danish << "2000";
+    QTest::newRow("large") << 2.5e8 << 5e7 << english << QStringLiteral("2.5×10⁸");
+    QTest::newRow("small") << -2e-7 << 1e-7 << english << QStringLiteral("-2×10⁻⁷");
+    QTest::newRow("danish small") << 1.2e-6 << 1e-7 << danish << QStringLiteral("1,2×10⁻⁶");
+    QTest::newRow("far from zero") << 1.0000002 << 1e-7 << english << "1.0000002";
+}
+
+void PlotTests::tickLabels() {
+    QFETCH(double, value);
+    QFETCH(double, step);
+    QFETCH(QLocale, locale);
+    QTEST(plotTickLabel(value, step, locale), "label");
+    // The locale's own digits, wherever they differ.
+    QCOMPARE(plotTickLabel(5, 1, QLocale(QLocale::Persian, QLocale::Iran)), QStringLiteral("۵"));
+}
+
+void PlotTests::coordinatesRoundToThePixel() {
+    QCOMPARE(plotCoordinate(pi / 2, 20. / 1600, english), "1.571");
+    QCOMPARE(plotCoordinate(pi / 2, 20. / 1600, danish), "1,571");
+    QCOMPARE(plotCoordinate(.99999, 20. / 1600, english), "1");
+    QCOMPARE(plotCoordinate(-.00001, 20. / 1600, english), "0");
+    QCOMPARE(plotCoordinate(1.5e12, 1, english), QStringLiteral("1.5×10¹²"));
+}
+
+void PlotTests::labelsNeverOverlapOrLeaveTheView() {
+    const QList<PlotView> views{
+        PlotView::initial(canvas), {2, 22, 3, 18}, {-22, -2, -18, -3}, {-19.9, .1, -14.9, .1}, {-.1, 19.9, -.1, 14.9},
+        {1, 1 + 1e-9, 1, 1 + 1e-9}, {-5e8, 5e8, -5e8, 5e8}, {1e6, 1e6 + 1, -1e-7, 1e-7}, {-1e11, -1e11 + 2, 5, 6},
+    };
+    for (const QLocale &locale : {english, danish, QLocale(QLocale::Arabic, QLocale::Egypt)}) {
+        for (const PlotView &view : views) {
+            for (const QSizeF &size : {canvas, QSizeF(1600, 1000), QSizeF(240, 160)}) {
+                PlotScene scene = sceneOf({});
+                scene.view = view;
+                scene.locale = locale;
+                const auto labels = plotAxisLabels(size, scene);
+                if (size == canvas)
+                    QVERIFY(labels.size() >= 4);
+                for (int i = 0; i < labels.size(); ++i) {
+                    QVERIFY(QRectF(QPointF(), size).contains(labels[i].rect));
+                    for (int j = 0; j < i; ++j)
+                        QVERIFY2(!labels[i].rect.intersects(labels[j].rect), qPrintable(labels[i].text + " " + labels[j].text));
+                }
+            }
+        }
+    }
+}
+
+void PlotTests::zeroIsShownOnce() {
+    PlotScene scene = sceneOf({});
+    // Both axes in view, then only the y axis, then only the x axis.
+    for (const PlotView &view : {scene.view, PlotView{-10, 10, 5, 20}, PlotView{5, 25, -7, 8}}) {
+        scene.view = view;
+        int zeros = 0;
+        for (const PlotLabel &label : plotAxisLabels(canvas, scene))
+            zeros += label.text == "0";
+        QCOMPARE(zeros, 1);
+    }
+}
+
+void PlotTests::pixelsAndValuesRoundTrip() {
+    const PlotView view{-3, 5, 2, 4};
+    QCOMPARE(view.toPixel({-3, 4}, canvas), QPointF(0, 0));
+    QCOMPARE(view.toPixel({5, 2}, canvas), QPointF(800, 600));
+    const QPointF pixel(123.5, 456.25), back = view.toPixel(view.toValue(pixel, canvas), canvas);
+    QVERIFY(std::abs(back.x() - pixel.x()) < 1e-9 && std::abs(back.y() - pixel.y()) < 1e-9);
+}
+
+void PlotTests::initialViewIsSquare() {
+    QCOMPARE(PlotView::initial(canvas), (PlotView{-10, 10, -7.5, 7.5}));
+    QVERIFY(PlotView::initial({}).isValid());
+}
+
+void PlotTests::zoomKeepsItsAnchor() {
+    const PlotView view = PlotView::initial(canvas);
+    const QPointF anchor(200, 100), value = view.toValue(anchor, canvas);
+    const PlotView zoomed = view.zoomed(2, anchor, canvas);
+    QCOMPARE(zoomed.xMax - zoomed.xMin, 10.);
+    QCOMPARE(zoomed.yMax - zoomed.yMin, 7.5);
+    const QPointF after = zoomed.toValue(anchor, canvas);
+    QVERIFY(std::abs(after.x() - value.x()) < 1e-12 && std::abs(after.y() - value.y()) < 1e-12);
+
+    const PlotView wide = view.zoomed(2, anchor, canvas, true, false);
+    QCOMPARE(wide.xMax - wide.xMin, 10.);
+    QCOMPARE(wide.yMin, view.yMin);
+    QCOMPARE(wide.yMax, view.yMax);
+    const PlotView tall = view.zoomed(2, anchor, canvas, false, true);
+    QCOMPARE(tall.xMin, view.xMin);
+    QCOMPARE(tall.yMax - tall.yMin, 7.5);
+}
+
+void PlotTests::zoomRespectsItsLimits() {
+    const PlotView start = PlotView::initial(canvas);
+    for (double factor : {1.2, 1 / 1.2}) {
+        for (const QPointF &anchor : {QPointF(400, 300), QPointF(13, 580)}) {
+            PlotView view = start;
+            for (int i = 0; i < 500; ++i) {
+                view = view.zoomed(factor, anchor, canvas);
+                QVERIFY(view.isValid());
+            }
+            QCOMPARE(view.zoomed(factor, anchor, canvas), view);
+            QVERIFY(view.zoomed(1 / factor, anchor, canvas) != view);
+        }
+    }
+    for (double factor : {0., -1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 1e300, 1e-300})
+        QCOMPARE(start.zoomed(factor, {1, 1}, canvas), start);
+    QCOMPARE(start.zoomed(2, {1, 1}, {}), start);
+    QVERIFY(!(PlotView{1, -1, 0, 1}).isValid());
+    QVERIFY(!(PlotView{0, std::numeric_limits<double>::quiet_NaN(), 0, 1}).isValid());
+
+    // Growing the window at the farthest zoom passes the limit, but isn't a trap.
+    const PlotView past = PlotView{-5e8, 5e8, -4e8, 4e8}.resized(canvas, canvas * 2);
+    QVERIFY(past.zoomed(1.2, {400, 300}, canvas) != past);
+    QCOMPARE(past.zoomed(.9, {400, 300}, canvas), past);
+}
+
+void PlotTests::panFollowsThePointer() {
+    const PlotView view = PlotView::initial(canvas);
+    const PlotView panned = view.panned({40, 20}, canvas);
+    const QPointF before = view.toValue({100, 100}, canvas), after = panned.toValue({140, 120}, canvas);
+    QVERIFY(std::abs(after.x() - before.x()) < 1e-12 && std::abs(after.y() - before.y()) < 1e-12);
+    QCOMPARE(view.panned({1e300, 0}, canvas), view);
+    QCOMPARE(view.panned({std::numeric_limits<double>::quiet_NaN(), 0}, canvas), view);
+    QCOMPARE(view.panned({5, 5}, {}), view);
+}
+
+void PlotTests::resizeKeepsTheScale() {
+    const PlotView view{0, 8, 0, 6};
+    QCOMPARE(view.resized(canvas, {400, 1200}), (PlotView{2, 6, -3, 9}));
+    QCOMPARE(view.resized(canvas, {}), view);
+    QCOMPARE(view.resized({}, canvas), PlotView::initial(canvas));
+}
+
+void PlotTests::breaksAtAsymptotes() {
+    // With the pole on a sample, and between two.
+    for (const PlotView &view : {PlotView::initial(canvas), PlotView{-10.003, 9.99, -7, 7}}) {
+        const auto lines = sampled([](double x) { return 1 / x; }, view);
+        QCOMPARE(lines.size(), 2);
+        QVERIFY(lines.at(0).last().y() > canvas.height()); // each side leaves the view
+        QVERIFY(lines.at(1).first().y() < 0);
+    }
+    const auto tangent = sampled([](double x) { return std::tan(x); });
+    QCOMPARE(tangent.size(), 7); // six poles between -10 and 10
+    QCOMPARE(tallestStroke(tangent), 0.);
+}
+
+void PlotTests::breaksAtSteps() {
+    const auto lines = sampled([](double x) { return std::floor(x); });
+    QVERIFY(lines.size() >= 20 && lines.size() <= 22);
+    for (const QPolygonF &line : lines) {
+        QVERIFY(line.boundingRect().height() < 1e-9);
+        if (line.first().x() > 0 && line.last().x() < canvas.width())
+            QVERIFY(std::abs(line.boundingRect().width() - 40) < .01); // each step runs its whole width
+    }
+}
+
+void PlotTests::steepCurvesStayConnected_data() {
+    QTest::addColumn<Function>("function");
+    QTest::newRow("x^9") << Function([](double x) { return std::pow(x, 9); });
+    QTest::newRow("exp") << Function([](double x) { return std::exp(x); });
+    QTest::newRow("sin 50x") << Function([](double x) { return std::sin(50 * x); });
+    QTest::newRow("steep line") << Function([](double x) { return 1e6 * x; });
+    QTest::newRow("steep tanh") << Function([](double x) { return std::tanh(1e5 * (x - .0123)); });
+    QTest::newRow("cube root") << Function([](double x) { return std::cbrt(x); });
+    QTest::newRow("corner") << Function([](double x) { return std::abs(x - .123) * 40; });
+}
+
+void PlotTests::steepCurvesStayConnected() {
+    QFETCH(Function, function);
+    const auto lines = sampled(function);
+    QCOMPARE(lines.size(), 1);
+    QVERIFY(lines.first().first().x() <= 0 && lines.first().last().x() >= canvas.width());
+}
+
+void PlotTests::reachesTheEdgeOfTheDomain() {
+    for (const PlotView &view : {PlotView::initial(canvas), PlotView{-10.003, 9.99, -7, 7}}) {
+        const auto root = sampled([](double x) { return std::sqrt(x); }, view);
+        QCOMPARE(root.size(), 1);
+        const QPointF gap = root.first().first() - view.toPixel({0, 0}, canvas);
+        QVERIFY2(std::hypot(gap.x(), gap.y()) < .01, qPrintable(QString::number(std::hypot(gap.x(), gap.y()))));
+
+        const auto logarithm = sampled([](double x) { return std::log(x); }, view);
+        QCOMPARE(logarithm.size(), 1);
+        QVERIFY(logarithm.first().first().y() > canvas.height());
+    }
+    const auto arc = sampled([](double x) { return std::sqrt(4 - x * x); });
+    QCOMPARE(arc.size(), 1);
+    QVERIFY(std::abs(arc.first().first().x() - 320) < .01 && std::abs(arc.first().last().x() - 480) < .01);
+    QVERIFY(sampled([](double) { return std::numeric_limits<double>::quiet_NaN(); }).isEmpty());
+    QVERIFY(sampled({}).isEmpty());
+}
+
+void PlotTests::aMissingPointIsNoGap() {
+    QCOMPARE(sampled([](double x) { return std::sin(x) / x; }).size(), 1);
+}
+
+void PlotTests::fastOscillationFillsABand() {
+    // The second is in step with the pixel columns, so one sample in each sees a flat line.
+    for (double frequency : {1000., 2 * pi * 40}) {
+        const auto lines = sampled([=](double x) { return 3 * std::sin(frequency * x); });
+        QCOMPARE(lines.size(), 1);
+        // Every stretch of a few columns reaches both the top and the bottom.
+        for (double left = 0; left < 800; left += 4) {
+            double low = 1e9, high = -1e9;
+            for (const QPointF &point : lines.first()) {
+                if (point.x() >= left && point.x() < left + 4) {
+                    low = std::min(low, point.y());
+                    high = std::max(high, point.y());
+                }
+            }
+            QVERIFY2(low < 180 + 5 && high > 420 - 5, qPrintable(QString("%1: %2 %3").arg(left).arg(low).arg(high)));
+        }
+    }
+    // It is painted a column at a time, which must leave no seams at any display scale.
+    const PlotScene scene = sceneOf({[](double x) { return 3 * std::sin(1000 * x); }});
+    for (double scale : {1., 1.25, 1.6, 2.}) {
+        const QImage image = renderPlot(canvas.toSize(), scene, scale);
+        const int row = int(250 * scale); // clear of the numbers
+        for (int x = 0; x < 380 * scale; ++x)
+            QCOMPARE(image.pixelColor(x, row), scene.curves.first().color);
+    }
+}
+
+void PlotTests::coordinatesStayFiniteAndSmall() {
+    const QList<Function> functions{
+        [](double x) { return std::exp(x * x); }, [](double x) { return 1 / x; }, [](double x) { return std::tan(x); },
+        [](double x) { return std::pow(x, 99); }, [](double x) { return std::sin(1 / x) / x; },
+        [](double x) { return std::log(std::sin(300 * x)); }, [](double) { return std::numeric_limits<double>::max(); },
+        [](double) { return -std::numeric_limits<double>::infinity(); },
+    };
+    for (const Function &function : functions)
+        for (const PlotView &view : {PlotView::initial(canvas), PlotView{-1e-9, 1e-9, -1e-9, 1e-9}, PlotView{-5e8, 5e8, -5e8, 5e8}})
+            for (const QPolygonF &line : sampled(function, view))
+                for (const QPointF &point : line)
+                    QVERIFY(std::isfinite(point.x()) && std::abs(point.x()) < 1e5 && std::isfinite(point.y()) && std::abs(point.y()) < 1e5);
+}
+
+void PlotTests::curveColorsAreReadableAndDistinct() {
+    QVERIFY(PlotStyle::dark().curveColors.size() >= 6);
+    QVERIFY(PlotStyle::light().curveColors.size() >= 6);
+    QCOMPARE(PlotStyle::dark().curveColors.first(), QColor("#FFD60A"));
+
+    const PlotStyle style = PlotStyle::fromPalette({{"background", QColor("#ffffff")}, {"foreground", QColor("#222222")},
+                                                    {"accent", QColor("#1e66f5")}, {"blue", QColor("#1e66f6")},
+                                                    {"yellow", QColor("#ffff99")}, {"red", QColor("#d20f39")}}, true);
+    QCOMPARE(style.background, QColor("#ffffff"));
+    QCOMPARE(style.curveColors.mid(0, 2), QList<QColor>({QColor("#1e66f5"), QColor("#d20f39")}));
+    QVERIFY(!style.curveColors.contains(QColor("#1e66f6")));
+    QVERIFY(!style.curveColors.contains(QColor("#ffff99")));
+    QVERIFY(style.curveColors.size() >= 5); // filled up from the built-in ones
+
+    QVERIFY(!PlotStyle::fromPalette({}, false).curveColors.isEmpty());
+    QCOMPARE(PlotStyle::fromPalette({}, true).background, PlotStyle::light().background);
+}
+
+void PlotTests::selectedCurveIsHeavierAndOnTop() {
+    // Half a pixel off a boundary, so a heavier line covers more whole pixels.
+    auto flat = [](double) { return 1.0125; };
+    PlotScene scene = sceneOf({flat, flat});
+    QCOMPARE(count(renderPlot(canvas.toSize(), scene), scene.curves.at(0).color), 0); // covered by the second
+    const int thin = count(renderPlot(canvas.toSize(), scene), scene.curves.at(1).color);
+    scene.curves[0].selected = true;
+    QVERIFY(count(renderPlot(canvas.toSize(), scene), scene.curves.at(0).color) > thin);
+}
+
+void PlotTests::traceMarksThePointInsideTheView() {
+    PlotScene scene = sceneOf({[](double x) { return x * x; }});
+    const QImage plain = renderPlot(canvas.toSize(), scene);
+    scene.trace = PlotTrace{0, 2};
+    const QImage traced = renderPlot(canvas.toSize(), scene);
+    QVERIFY(traced != plain);
+    QCOMPARE(traced.pixelColor(480, 140), scene.curves.first().color);
+    // Nothing to mark: no such curve, or a point out of view.
+    for (const PlotTrace &trace : {PlotTrace{5, 2}, PlotTrace{-1, 2}, PlotTrace{0, 50}, PlotTrace{0, std::nan("")}}) {
+        scene.trace = trace;
+        QCOMPARE(renderPlot(canvas.toSize(), scene), plain);
+    }
+}
+
+void PlotTests::exportsPng() {
+    QTemporaryDir directory;
+    const QString path = directory.filePath("graph.PNG");
+    const PlotScene scene = sceneOf({[](double x) { return std::sin(x); }});
+    const PlotExportResult result = exportPlot(path, {640, 480}, scene);
+    QVERIFY2(result, qPrintable(result.detail));
+    const QImage image(path);
+    QCOMPARE(image.size(), QSize(640, 480));
+    QVERIFY(count(image, scene.curves.first().color) > 200);
+    QVERIFY(exportPlot(path, {640, 480}, scene, 2));
+    QCOMPARE(QImage(path).size(), QSize(1280, 960));
+    QCOMPARE(QDir(directory.path()).entryList(QDir::Files | QDir::Hidden).size(), 1);
+}
+
+void PlotTests::exportsSvg() {
+    QTemporaryDir directory;
+    const QString path = directory.filePath("graph.svg");
+    PlotScene scene = sceneOf({[](double x) { return std::sin(x); }, [](double x) { return 1 / x; }});
+    scene.trace = PlotTrace{0, 1};
+    QVERIFY(exportPlot(path, {640, 480}, scene));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QXmlStreamReader xml(&file);
+    int paths = 0;
+    while (!xml.atEnd())
+        if (xml.readNext() == QXmlStreamReader::StartElement)
+            paths += xml.name() == QLatin1String("path");
+    QVERIFY2(!xml.hasError(), qPrintable(xml.errorString()));
+    QVERIFY(paths >= 2);
+
+    // It draws the same picture, not only a valid one.
+    QSvgRenderer renderer(path);
+    QCOMPARE(renderer.defaultSize(), QSize(640, 480));
+    QImage image(640, 480, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    renderer.render(&painter);
+    painter.end();
+    QCOMPARE(image.pixelColor(3, 3), renderPlot({640, 480}, scene).pixelColor(3, 3));
+    QVERIFY(count(image, scene.curves.first().color) > 200);
+}
+
+void PlotTests::failedExportLeavesNothingBehind() {
+    QTemporaryDir directory;
+    const PlotScene scene = sceneOf({});
+    const PlotExportResult missing = exportPlot(directory.filePath("nowhere/graph.png"), {64, 48}, scene);
+    QCOMPARE(missing.error, PlotExportResult::CannotWrite);
+    QVERIFY(!missing.detail.isEmpty());
+    QVERIFY(!QFile::exists(directory.filePath("nowhere")));
+
+    // A directory in the file's place fails even for root, whom permissions don't stop.
+    QVERIFY(QDir(directory.path()).mkdir("graph.svg"));
+    QCOMPARE(exportPlot(directory.filePath("graph.svg"), {64, 48}, scene).error, PlotExportResult::CannotWrite);
+    QCOMPARE(QDir(directory.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList("graph.svg"));
+}
+
+void PlotTests::failedExportKeepsTheOldFile() {
+    QTemporaryDir directory;
+    const QString path = directory.filePath("graph.png");
+    QFile old(path);
+    QVERIFY(old.open(QIODevice::WriteOnly) && old.write("old") == 3);
+    old.close();
+    QVERIFY(QFile::setPermissions(directory.path(), QFile::ReadOwner | QFile::ExeOwner));
+    // Root (in a CI container) writes to a read-only directory regardless.
+    const bool enforced = !QFile(directory.filePath("probe")).open(QIODevice::WriteOnly);
+    const PlotExportResult result = exportPlot(path, {64, 48}, sceneOf({}));
+    QFile::setPermissions(directory.path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    if (!enforced)
+        QSKIP("Permissions don't apply to this user");
+    QCOMPARE(result.error, PlotExportResult::CannotWrite);
+    QVERIFY(old.open(QIODevice::ReadOnly));
+    QCOMPARE(old.readAll(), "old");
+    QCOMPARE(QDir(directory.path()).entryList(QDir::Files | QDir::Hidden), QStringList("graph.png"));
+}
+
+void PlotTests::refusesOtherSuffixesAndSizes() {
+    QTemporaryDir directory;
+    for (const char *name : {"graph.jpg", "graph", "png"})
+        QCOMPARE(exportPlot(directory.filePath(name), {64, 48}, sceneOf({})).error, PlotExportResult::UnknownFormat);
+    for (const QSize &size : {QSize(), QSize(0, 48), QSize(1000000, 1000000)})
+        QCOMPARE(exportPlot(directory.filePath("graph.png"), size, sceneOf({})).error, PlotExportResult::InvalidSize);
+    QVERIFY(QDir(directory.path()).isEmpty());
+}
+
+void PlotTests::paintsQuickly() {
+    const QSize size(1600, 1000);
+    auto measure = [&](const char *name, const PlotScene &scene) {
+        renderPlot(size, scene); // fonts load on the first
+        QImage image(size, QImage::Format_ARGB32_Premultiplied);
+        double best = 1e9;
+        for (int i = 0; i < 10; ++i) {
+            QPainter painter(&image);
+            QElapsedTimer timer;
+            timer.start();
+            paintPlot(painter, size, scene);
+            best = std::min(best, timer.nsecsElapsed() / 1e6);
+        }
+        qInfo("%s: %.1f ms", name, best);
+        return best;
+    };
+    const PlotScene usual = sceneOf({[](double x) { return std::sin(x); }, [](double x) { return x * x - 3; },
+                                     [](double x) { return std::sin(x) / x; }, [](double x) { return std::exp(x); },
+                                     [](double x) { return std::tan(x); }, [](double x) { return 1 / x; },
+                                     [](double x) { return std::sqrt(x); }, [](double x) { return std::floor(x); }}, size);
+    measure("grid alone", sceneOf({}, size));
+    const double time = measure("eight curves", usual);
+    const double band = measure("full-height band", sceneOf({[](double x) { return 9 * std::sin(1000 * x); }}, size));
+    // Far above what it takes, so only a gross slowdown fails on a busy machine.
+    QVERIFY(time < 100);
+    QVERIFY(band < 200);
+}
+
+// Tests can't judge a drawing. With OMAPLOT_LOOKS set to a directory, this
+// writes the scenes worth looking at after a change to the painting.
+void PlotTests::looks() {
+    const QString directory = qEnvironmentVariable("OMAPLOT_LOOKS");
+    if (directory.isEmpty())
+        return;
+    QVERIFY(QDir().mkpath(directory));
+    const QSize size(1000, 640);
+    auto save = [&](const QString &name, const PlotScene &scene, qreal scale = 1) {
+        QVERIFY(exportPlot(directory + "/" + name, size, scene, scale));
+    };
+    const QList<Function> usual{[](double x) { return std::sin(x) / x * 4; }, [](double x) { return x * x / 4 - 3; },
+                                [](double x) { return std::sqrt(x); }, [](double x) { return std::cos(x) - 4; },
+                                [](double x) { return -x / 2 + 1; }, [](double x) { return std::log(x); }};
+    for (const bool light : {false, true}) {
+        PlotScene scene = sceneOf(usual, size, light ? PlotStyle::light() : PlotStyle::dark());
+        scene.curves[0].selected = true;
+        scene.trace = PlotTrace{0, 1.2};
+        scene.style.radius = 8;
+        save(light ? "light.png" : "dark.png", scene);
+        save(light ? "light.svg" : "dark.svg", scene);
+    }
+    PlotScene latte = sceneOf(usual, size, PlotStyle::fromPalette({
+        {"accent", QColor("#1e66f5")}, {"background", QColor("#eff1f5")}, {"foreground", QColor("#4c4f69")},
+        {"red", QColor("#d20f39")}, {"green", QColor("#40a02b")}, {"yellow", QColor("#df8e1d")},
+        {"blue", QColor("#1e66f5")}, {"magenta", QColor("#ea76cb")}, {"cyan", QColor("#179299")}}, true));
+    save("latte.png", latte, 1.5);
+
+    PlotScene breaks = sceneOf({[](double x) { return std::tan(x); }, [](double x) { return 1 / x; },
+                                [](double x) { return std::floor(x); }}, size);
+    save("breaks.png", breaks);
+
+    PlotScene band = sceneOf({[](double x) { return std::sin(1 / x); }, [](double x) { return 2 + std::sin(1000 * x) / 2; }}, size);
+    band.view = {-.5, .5, -1.5, 3};
+    save("band.png", band);
+
+    PlotScene away = sceneOf(usual, size);
+    away.view = {3, 11, 1, 6};
+    away.locale = danish;
+    away.trace = PlotTrace{2, 10.95};
+    save("away-danish.png", away);
+
+    PlotScene out = sceneOf(usual, size);
+    out.view = {-4e7, 6e7, -3e7, 3.4e7};
+    save("zoomed-out.png", out);
+
+    PlotScene in = sceneOf({[](double x) { return x * x; }}, size, PlotStyle::light());
+    in.view = {1 - 4e-8, 1 + 6e-8, 1 - 3e-8, 1 + 3.4e-8};
+    in.trace = PlotTrace{0, 1 + 1.63e-8};
+    save("zoomed-in.png", in);
+
+    PlotScene arabic = sceneOf(usual, size);
+    arabic.view = {-19, 1, -12, .3};
+    arabic.locale = QLocale(QLocale::Arabic, QLocale::Egypt);
+    arabic.trace = PlotTrace{4, -18.5};
+    save("arabic-edge.png", arabic);
+}
+
+QTEST_MAIN(PlotTests)
+#include "plot_tests.moc"
