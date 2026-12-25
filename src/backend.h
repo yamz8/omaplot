@@ -129,6 +129,14 @@ private:
     bool m_viewMoved = false;
     bool m_viewSettled = false;
 
+    // The graph as it was when Export was asked for. The dialog may tile beside
+    // the window and resize it, which must not change what is saved.
+    struct Picture {
+        QSize size;
+        PlotScene scene;
+        qreal pixelRatio = 1;
+    };
+    Picture m_picture;
     QString m_exportFolder;
     Notice m_notice;
     QTimer m_noticeTimeout;

@@ -228,6 +228,7 @@ void Backend::resetView() {
 // ---- Export
 
 void Backend::exportImage() {
+    m_picture = {m_size.toSize(), scene(), m_pixelRatio};
     // Without a folder the picker falls back to Pictures.
     m_picker->exportImage(QUrl::fromLocalFile(m_exportFolder.isEmpty() ? QString("graph.png")
                                                                        : m_exportFolder + "/graph.png"));
@@ -235,7 +236,7 @@ void Backend::exportImage() {
 
 void Backend::writeImage(const QUrl &url) {
     const QString path = url.toLocalFile();
-    const PlotExportResult result = exportPlot(path, m_size.toSize(), scene(), m_pixelRatio);
+    const PlotExportResult result = exportPlot(path, m_picture.size, m_picture.scene, m_picture.pixelRatio);
     const QString file = QFileInfo(path).fileName();
     switch (result.error) {
     case PlotExportResult::NoError:

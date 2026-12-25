@@ -195,6 +195,7 @@ private slots:
             backend.zoom(1.7);
             view = backend.view();
             QVERIFY(!QFile::exists(session()));
+            backend.exportImage();
             emit m_picker->exportSelected(QUrl::fromLocalFile(m_dir->filePath("theme/one.svg")));
         }
         // Written on the way out, without waiting for the delay.
@@ -291,10 +292,48 @@ private slots:
         QVERIFY(backend.message().isEmpty());
     }
 
+    void anExportIsWhatWasAskedFor() {
+        Backend backend(m_theme.get(), m_picker.get(), session());
+        backend.setGraphSize(kSize);
+        backend.setPixelRatio(2);
+        backend.settleView();
+        backend.addExpressions({"x^2", "sin(x)"});
+        backend.pan(40, 10);
+        const PlotScene scene = backend.scene();
+        backend.exportImage();
+
+        // The dialog tiles beside the window, and the graph changes meanwhile.
+        backend.setGraphSize({200, 400});
+        backend.setPixelRatio(1);
+        backend.pan(-300, 50);
+        backend.zoom(3);
+        backend.toggleFunction(0);
+        backend.functions()->setText(1, "cos(x)");
+        backend.select(0);
+        QVERIFY(write(m_dir->filePath("theme/colors.toml"), "background = \"#fafafa\"\nforeground = \"#202020\"\n"));
+        QTRY_COMPARE(backend.scene().style.background, QColor("#fafafa"));
+
+        const QString png = m_dir->filePath("one.png");
+        emit m_picker->exportSelected(QUrl::fromLocalFile(png));
+        QImage image(png);
+        QCOMPARE(image.size(), QSize(1200, 800));
+        image.setDevicePixelRatio(2);
+        QCOMPARE(image.convertToFormat(QImage::Format_ARGB32),
+                 renderPlot(kSize.toSize(), scene, 2).convertToFormat(QImage::Format_ARGB32));
+
+        // Asked again, it is what the graph has become.
+        backend.exportImage();
+        emit m_picker->exportSelected(QUrl::fromLocalFile(png));
+        QCOMPARE(QImage(png).size(), QSize(200, 400));
+    }
+
     void aFailedExportSaysWhy() {
         Backend backend(m_theme.get(), m_picker.get(), session());
         backend.addExpressions({"x"});
-        const auto choose = [&](const QString &name) { emit m_picker->exportSelected(QUrl::fromLocalFile(m_dir->filePath(name))); };
+        const auto choose = [&](const QString &name) {
+            backend.exportImage();
+            emit m_picker->exportSelected(QUrl::fromLocalFile(m_dir->filePath(name)));
+        };
 
         choose("early.png"); // The graph has no size yet.
         QCOMPARE(backend.message(), QString("Could not export early.png: the graph is too large"));
@@ -358,6 +397,7 @@ private slots:
     void messagesFollowTheLanguage() {
         Backend backend(m_theme.get(), m_picker.get(), session());
         backend.setGraphSize(kSize);
+        backend.exportImage();
         emit m_picker->exportSelected(QUrl::fromLocalFile(m_dir->filePath("one.png")));
         QCOMPARE(backend.message(), QString("Exported one.png"));
         QVERIFY(write(m_dir->filePath("language"), "da\n"));
