@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Omaplot
+Comment=One line on what it does
+Exec=omaplot %f
+Icon=omaplot
+Terminal=false
+Categories=Utility;
+StartupWMClass=omaplot
