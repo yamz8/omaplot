@@ -9,6 +9,8 @@ AbstractButton {
 
     // The key that does the same, shown after the caption.
     property string key: ""
+    // The one the keyboard is on, among several.
+    property bool highlighted: false
 
     focusPolicy: Qt.NoFocus
     hoverEnabled: true
@@ -19,7 +21,13 @@ AbstractButton {
 
     background: Rectangle {
         radius: theme.radius
-        color: Qt.alpha(theme.foreground, button.down ? 0.18 : button.hovered ? 0.1 : 0)
+        color: button.highlighted ? theme.colors.selection : "transparent"
+
+        Rectangle {
+            anchors.fill: parent
+            radius: theme.radius
+            color: Qt.alpha(theme.foreground, button.down ? 0.18 : button.hovered ? 0.1 : 0)
+        }
     }
     contentItem: RowLayout {
         spacing: 8

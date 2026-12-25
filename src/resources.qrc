@@ -4,6 +4,7 @@
         <file alias="FunctionRow.qml">FunctionRow.qml</file>
         <file alias="Graph.qml">Graph.qml</file>
         <file alias="Help.qml">Help.qml</file>
+        <file alias="Invitation.qml">Invitation.qml</file>
         <file alias="Notice.qml">Notice.qml</file>
         <file alias="QuietButton.qml">QuietButton.qml</file>
         <file alias="ThinScrollBar.qml">ThinScrollBar.qml</file>

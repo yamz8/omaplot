@@ -24,6 +24,9 @@ ApplicationWindow {
     // to the graph.
     readonly property bool typing: activeFocusItem instanceof TextField
     readonly property bool onGraph: !typing && !help.opened
+    // With nothing to act on, the letters that are shortcuts are free to begin
+    // the first function instead.
+    readonly property bool empty: backend.functions.count === 0
 
     readonly property FunctionRow currentRow: list.currentItem as FunctionRow
 
@@ -39,6 +42,20 @@ ApplicationWindow {
         currentRow.edit()
     }
     function add() { edit(backend.addFunction()) }
+    // Adds a function that begins with what was typed, with the cursor after it.
+    function addTyped(text) {
+        add()
+        // Put into the field as well as the list, for the field to undo.
+        currentRow.editor.insert(0, text)
+        backend.functions.setText(backend.selected, text)
+    }
+    function addExample(text) { backend.selected = backend.functions.add(text) }
+    function step(by) {
+        if (empty)
+            invitation.step(by)
+        else
+            backend.step(by)
+    }
     // Takes the cursor out of the field, if it is in one.
     function finish() {
         if (currentRow)
@@ -68,21 +85,23 @@ ApplicationWindow {
     }
 
     Shortcut { enabled: win.onGraph; sequence: "Space"; autoRepeat: false; onActivated: win.add() }
-    Shortcut { enabled: win.onGraph; sequences: ["Return", "Enter"]; autoRepeat: false; onActivated: win.edit(backend.selected) }
-    Shortcut { enabled: win.onGraph; sequence: "Tab"; onActivated: backend.step(1) }
-    Shortcut { enabled: win.onGraph; sequence: "Shift+Tab"; onActivated: backend.step(-1) }
-    Shortcut { enabled: win.onGraph; sequence: "H"; autoRepeat: false; onActivated: backend.toggleFunction(backend.selected) }
+    Shortcut { enabled: win.onGraph; sequences: ["Return", "Enter"]; autoRepeat: false; onActivated: win.empty ? invitation.pick() : win.edit(backend.selected) }
+    Shortcut { enabled: win.onGraph; sequence: "Tab"; onActivated: win.step(1) }
+    Shortcut { enabled: win.onGraph; sequence: "Shift+Tab"; onActivated: win.step(-1) }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "H"; autoRepeat: false; onActivated: backend.toggleFunction(backend.selected) }
     Shortcut { enabled: win.onGraph; sequences: ["Delete", "Backspace"]; autoRepeat: false; onActivated: win.remove(backend.selected) }
     // The arrows move what is seen, so the graph itself goes the other way.
     Shortcut { enabled: win.onGraph; sequence: "Left"; onActivated: backend.pan(50, 0) }
     Shortcut { enabled: win.onGraph; sequence: "Right"; onActivated: backend.pan(-50, 0) }
     Shortcut { enabled: win.onGraph; sequence: "Up"; onActivated: backend.pan(0, 50) }
     Shortcut { enabled: win.onGraph; sequence: "Down"; onActivated: backend.pan(0, -50) }
-    Shortcut { enabled: win.onGraph; sequences: ["+", "="]; onActivated: backend.zoom(1.25) }
-    Shortcut { enabled: win.onGraph; sequence: "-"; onActivated: backend.zoom(1 / 1.25) }
-    Shortcut { enabled: win.onGraph; sequence: "F"; autoRepeat: false; onActivated: backend.fitFunctions() }
-    Shortcut { enabled: win.onGraph; sequences: ["0", "Home"]; onActivated: backend.resetView() }
-    Shortcut { enabled: win.onGraph; sequence: "E"; autoRepeat: false; onActivated: backend.exportImage() }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "+"; onActivated: backend.zoom(1.25) }
+    Shortcut { enabled: win.onGraph; sequence: "="; onActivated: backend.zoom(1.25) }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "-"; onActivated: backend.zoom(1 / 1.25) }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "F"; autoRepeat: false; onActivated: backend.fitFunctions() }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "0"; onActivated: backend.resetView() }
+    Shortcut { enabled: win.onGraph; sequence: "Home"; onActivated: backend.resetView() }
+    Shortcut { enabled: win.onGraph && !win.empty; sequence: "E"; autoRepeat: false; onActivated: backend.exportImage() }
     Shortcut { enabled: win.onGraph; sequences: [StandardKey.Undo]; onActivated: backend.functions.undo() }
     Shortcut { enabled: win.onGraph; sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; onActivated: backend.functions.redo() }
     Shortcut { enabled: win.onGraph && backend.message !== ""; sequence: "Escape"; onActivated: backend.dismissMessage() }
@@ -127,6 +146,17 @@ ApplicationWindow {
         opacity: 0
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
+
+        // Whatever a function can begin with begins one in an empty list. Only Q
+        // is left out, which quits. AltGr, which some keyboards need for the
+        // bar, is not one of the modifiers.
+        Keys.onPressed: event => {
+            if (win.empty && win.onGraph && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                    && /^[a-pr-z0-9.(|+\-\u2212\u2013\u221a\u221b\u03c0\u03c4]$/i.test(event.text)) {
+                win.addTyped(event.text)
+                event.accepted = true
+            }
+        }
 
         RowLayout {
             anchors.fill: parent
@@ -197,30 +227,18 @@ ApplicationWindow {
                                     onClicked: win.add()
                                 }
                             }
-
-                            ColumnLayout {
-                                objectName: "invitation"
-                                anchors.centerIn: parent
-                                width: parent.width - 32
-                                visible: list.count === 0
-                                spacing: 8
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.Wrap
-                                    text: qsTr("Press Space to add a function")
-                                    font.pixelSize: 16
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.Wrap
-                                    text: qsTr("Such as %1 or %2").arg("sin(x) / x").arg("x^2 - 3")
-                                    font.pixelSize: 14
-                                    color: Qt.alpha(theme.foreground, 0.7)
-                                }
-                            }
+                        }
+                        Invitation {
+                            id: invitation
+                            objectName: "invitation"
+                            // Below the button that adds a function, where the
+                            // functions will be.
+                            anchors.top: list.top
+                            anchors.topMargin: 60
+                            anchors.left: list.left
+                            anchors.right: list.right
+                            visible: win.empty
+                            onPicked: text => win.addExample(text)
                         }
                     }
 
@@ -255,7 +273,7 @@ ApplicationWindow {
                             objectName: "exportButton"
                             Layout.fillWidth: true
                             text: qsTr("Export image")
-                            key: win.typing ? "Ctrl+E" : "E"
+                            key: win.typing || win.empty ? "Ctrl+E" : "E"
                             onClicked: backend.exportImage()
                         }
                         QuietButton {

@@ -90,10 +90,9 @@ private slots:
         open();
         QVERIFY(item("invitation")->isVisible());
         look("empty");
-        key(Qt::Key_Return);
         key(Qt::Key_Delete);
-        key(Qt::Key_H);
-        key(Qt::Key_Tab);
+        key(Qt::Key_Backspace);
+        key(Qt::Key_Escape);
         QVERIFY(!typing());
         QCOMPARE(count(), 0);
 
@@ -108,6 +107,212 @@ private slots:
         QCOMPARE(count(), 0);
         QVERIFY(!typing());
         QVERIFY(item("invitation")->isVisible());
+    }
+
+    void examplesByMouse() {
+        open();
+        const auto examples = items("example");
+        QVERIFY(examples.size() >= 3);
+        for (auto *example : examples) {
+            const QString text = example->property("text").toString();
+            QVERIFY2(Expression::parse(text).isValid(), qPrintable(text));
+        }
+        click(examples.at(2));
+        QCOMPARE(count(), 1);
+        QCOMPARE(text(0), examples.at(2)->property("text").toString());
+        QCOMPARE(m_backend->selected(), 0);
+        QVERIFY(!typing());
+        QVERIFY(!item("invitation")->isVisible());
+        QVERIFY(pixelsNear(grabGraph(), m_backend->curveColors().first().value<QColor>()) > 200);
+        look("example");
+        // One step, whose undoing offers them again.
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(count(), 0);
+        QVERIFY(item("invitation")->isVisible());
+        // Typing works from there, too.
+        type("x");
+        QVERIFY(typing());
+        QCOMPARE(text(0), QString("x"));
+    }
+
+    void examplesByKeyboard() {
+        open();
+        const auto examples = items("example");
+        const auto current = [&] {
+            for (int i = 0; i < examples.size(); ++i)
+                if (examples.at(i)->property("highlighted").toBool())
+                    return i;
+            return -1;
+        };
+        QCOMPARE(current(), 0);
+        key(Qt::Key_Tab);
+        QCOMPARE(current(), 1);
+        QCOMPARE(examples.at(1)->property("key").toString(), QString("Return"));
+        QCOMPARE(examples.at(2)->property("key").toString(), QString("Tab"));
+        // Around the ends.
+        QTest::keyClick(m_window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTest::keyClick(m_window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(current(), int(examples.size()) - 1);
+        QCOMPARE(examples.first()->property("key").toString(), QString("Tab"));
+        look("example-last");
+        QCOMPARE(count(), 0);
+        key(Qt::Key_Return);
+        QCOMPARE(count(), 1);
+        QCOMPARE(text(0), examples.last()->property("text").toString());
+        QVERIFY(!typing());
+        QVERIFY(!item("invitation")->isVisible());
+        // Return edits again, now that there is something to edit.
+        key(Qt::Key_Return);
+        QVERIFY(typing());
+        QCOMPARE(count(), 1);
+        // Emptied, the list offers them from the first.
+        key(Qt::Key_Escape);
+        key(Qt::Key_Delete);
+        QVERIFY(item("invitation")->isVisible());
+        QCOMPARE(current(), 0);
+    }
+
+    void typingStartsTheFirstFunction_data() {
+        QTest::addColumn<QByteArray>("typed");
+        for (const char *typed : {"sin(x)", "e^(-x^2)", "exp(x)", "f(x) = x^2", "floor(x)", "hypot(x, 2)", "0.5x", "-x^2", "+x",
+                                  "(x+1)(x-1)", "|x| / 2", "2x^2 - 3x + 1", ".5x", "y = x", "x"})
+            QTest::newRow(typed) << QByteArray(typed);
+    }
+    void typingStartsTheFirstFunction() {
+        QFETCH(QByteArray, typed);
+        open();
+        const PlotView view = m_backend->view();
+        type(typed);
+        QVERIFY(typing());
+        QCOMPARE(count(), 1);
+        QCOMPARE(text(0), QString(typed));
+        QCOMPARE(items("expression").first()->property("text").toString(), QString(typed));
+        QVERIFY(m_backend->functions()->functions().first().expression.isValid());
+        QVERIFY(!item("invitation")->isVisible());
+        QVERIFY(m_backend->view() == view);
+        QVERIFY(m_picker->asked.isEmpty());
+        // The first character is as much a part of the typing as the rest: it is
+        // one step to undo.
+        key(Qt::Key_Return);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(count(), 0);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(text(0), QString(typed));
+    }
+
+    void theFirstCharacterCanBeTakenBack() {
+        open();
+        type("s");
+        QCOMPARE(items("expression").first()->property("cursorPosition").toInt(), 1);
+        key(Qt::Key_Backspace);
+        QVERIFY(typing());
+        QCOMPARE(text(0), QString());
+        key(Qt::Key_Escape);
+        QTRY_COMPARE(count(), 0);
+        QVERIFY(item("invitation")->isVisible());
+        // The field's own undo knows of it as well.
+        type("s");
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(items("expression").first()->property("text").toString(), QString());
+        QCOMPARE(text(0), QString());
+        QVERIFY(typing());
+    }
+
+    void keysThatKeepTheirMeaningInAnEmptyList() {
+        open();
+        QSignalSpy quits(m_engine.get(), &QQmlEngine::quit);
+        key(Qt::Key_Q);
+        QCOMPARE(quits.count(), 1);
+        QTest::keyClick(m_window, Qt::Key_Q, Qt::ControlModifier);
+        QCOMPARE(quits.count(), 2);
+        for (const Qt::Key help_ : {Qt::Key_Question, Qt::Key_F1}) {
+            key(help_);
+            QTRY_VERIFY(help()->property("opened").toBool());
+            // Nothing is typed behind it.
+            type("x");
+            QCOMPARE(count(), 0);
+            key(Qt::Key_Escape);
+            QTRY_VERIFY(!help()->property("visible").toBool());
+        }
+        QTest::keyClick(m_window, Qt::Key_E, Qt::ControlModifier);
+        QCOMPARE(m_picker->asked.size(), 1);
+        QCOMPARE(item("exportButton")->property("key").toString(), QString("Ctrl+E"));
+        const PlotView home = m_backend->view();
+        key(Qt::Key_Right);
+        QVERIFY(m_backend->view().xMin > home.xMin);
+        key(Qt::Key_Home);
+        QVERIFY(m_backend->view() == home);
+        // With Alt or Ctrl it isn't typing.
+        QTest::keyClick(m_window, Qt::Key_X, Qt::AltModifier);
+        QTest::keyClick(m_window, Qt::Key_X, Qt::ControlModifier);
+        // Nor can a function begin with these.
+        type(")*/^,=Q");
+        QCOMPARE(count(), 0);
+        key(Qt::Key_Space);
+        QCOMPARE(count(), 1);
+        QCOMPARE(text(0), QString());
+        QVERIFY(typing());
+    }
+
+    void lettersAreShortcutsOnceThereIsAFunction() {
+        open();
+        type("x");
+        key(Qt::Key_Return);
+        QCOMPARE(item("exportButton")->property("key").toString(), QString("E"));
+        const PlotView home = m_backend->view();
+        key(Qt::Key_H);
+        QVERIFY(!m_backend->functions()->functions().first().visible);
+        key(Qt::Key_H);
+        key(Qt::Key_E);
+        QCOMPARE(m_picker->asked.size(), 1);
+        key(Qt::Key_Minus);
+        QVERIFY(m_backend->view().xMax > home.xMax);
+        key(Qt::Key_0);
+        QVERIFY(m_backend->view() == home);
+        type("s(|2");
+        QVERIFY(!typing());
+        QCOMPARE(count(), 1);
+        QCOMPARE(text(0), QString("x"));
+        // The last one gone, a letter begins a function again.
+        key(Qt::Key_Delete);
+        type("h");
+        QCOMPARE(count(), 1);
+        QCOMPARE(text(0), QString("h"));
+        // Also when it went by its own button, with the cursor in it.
+        click(items("remove").first());
+        QCOMPARE(count(), 0);
+        type("cos(x)");
+        QCOMPARE(text(0), QString("cos(x)"));
+    }
+
+    void typingInOtherLanguages() {
+        QVERIFY(write(m_dir->filePath("language"), "da\n"));
+        open();
+        QTRY_COMPARE(item("invitationTitle")->property("text").toString(), QString("Skriv en funktion for at tegne den"));
+        look("empty-da");
+        type("e^x");
+        QCOMPARE(text(0), QString("e^x"));
+        look("typed-da");
+        click(items("remove").first());
+        QVERIFY(write(m_dir->filePath("language"), "ar\n"));
+        QTRY_VERIFY(item("sidebar")->mapToScene({}).x() > item("graph")->mapToScene({}).x());
+        look("empty-ar");
+        // The cursor runs rightward from the first character, even one that has
+        // no direction of its own.
+        type("-");
+        auto *field = items("expression").first();
+        const auto cursor = [&] { return field->property("cursorRectangle").toRectF().x(); };
+        const auto start = [&] {
+            QRectF at;
+            QMetaObject::invokeMethod(field, "positionToRectangle", qReturnArg(at), 0);
+            return at.x();
+        };
+        QVERIFY2(cursor() > start(), qPrintable(QString("%1 %2").arg(cursor()).arg(start())));
+        look("typed-ar-minus");
+        type("(2x + 1)|x|");
+        QCOMPARE(text(0), QString("-(2x + 1)|x|"));
+        QVERIFY(cursor() > start());
+        look("typed-ar");
     }
 
     void typingAFunctionDrawsIt() {
