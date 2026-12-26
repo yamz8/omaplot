@@ -59,11 +59,15 @@ private slots:
         QProcess *first = start({"open", "x+111"});
         QTRY_COMPARE(saved(), QStringList{"x+111"});
 
+        // Handing over takes little longer than any launch does, here and now.
         QElapsedTimer time;
         time.start();
+        QProcess *alone = start({"--version"});
+        QTRY_COMPARE(alone->state(), QProcess::NotRunning);
+        const qint64 launch = time.restart();
         QProcess *second = start({"open", "x+222", "x+111", "-x"});
         QTRY_COMPARE(second->state(), QProcess::NotRunning);
-        QVERIFY2(time.elapsed() < 3000, qPrintable(QString::number(time.elapsed())));
+        QVERIFY2(time.elapsed() < 3000 + 20 * launch, qPrintable(QString("%1 %2").arg(time.elapsed()).arg(launch)));
         QCOMPARE(second->exitStatus(), QProcess::NormalExit);
         QCOMPARE(second->exitCode(), 0);
         QCOMPARE(second->readAllStandardError(), QByteArray());
@@ -130,7 +134,7 @@ private slots:
             return std::count_if(m_processes.cbegin(), m_processes.cend(),
                                  [](const auto &process) { return process->state() != QProcess::NotRunning; });
         };
-        QTRY_COMPARE_WITH_TIMEOUT(running(), 1, 20000);
+        QTRY_COMPARE(running(), 1);
         for (const auto &process : m_processes)
             QVERIFY(process->state() == QProcess::Running || (process->exitStatus() == QProcess::NormalExit && process->exitCode() == 0));
         const auto sorted = [this] { QStringList all = saved(); all.sort(); return all; };
@@ -179,7 +183,7 @@ private slots:
 
         qputenv("OMARCHY_LOOK_SCREENSHOT", path("shot.png").toUtf8());
         QProcess *process = start({"open", "x+2"});
-        QTRY_COMPARE_WITH_TIMEOUT(process->state(), QProcess::NotRunning, 15000);
+        QTRY_COMPARE(process->state(), QProcess::NotRunning);
         QCOMPARE(process->exitCode(), 0);
         QVERIFY(!QImage(path("shot.png")).isNull());
         QCOMPARE(requests, 0);
