@@ -102,7 +102,8 @@ Instance::Claim Instance::claim(const Request &request) {
         // there and each says so; the second is no reason to refuse to open.
         if (!possible)
             return Owner;
-        if (giveUp.hasExpired())
+        // Having ended a hung owner, however long that took, its place is free.
+        if (answer != Hung && giveUp.hasExpired())
             return Unreachable;
         if (answer == NoAnswer)
             QThread::msleep(20);
