@@ -35,6 +35,9 @@ constexpr double kFollowed = .015;
 // A curve whose middle half of values lies within this share of what is shown
 // is mostly a line along an edge, as e^x is when it is shown whole.
 constexpr double kHugging = .1;
+// The curves that are weighed against each other, from the top of the list. The
+// work grows with the cube of their number, and no eye tells this many apart.
+constexpr size_t kMostWeighed = 200;
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
 // Whether this is one value but for rounding, or finer than a view can show.
@@ -273,6 +276,8 @@ PlotView fitView(const PlotView &view, const QList<PlotCurve> &curves, const QSi
     const int samples = 2 * int(std::clamp(size.width(), 200., 4000.));
     std::vector<Shape> shapes;
     for (const PlotCurve &curve : curves) {
+        if (shapes.size() == kMostWeighed)
+            break;
         if (!curve.function)
             continue;
         if (auto shape = curveShape(curve.function, fitted, samples))
