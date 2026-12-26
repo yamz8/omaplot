@@ -786,6 +786,12 @@ QList<PlotLabel> layOutLabels(const QSizeF &size, const PlotScene &scene, const 
     return labels;
 }
 
+// Without the numbers the read-out has to cover, which would stick out from under it.
+QList<PlotLabel> clearOf(const QRectF &readOut, QList<PlotLabel> labels) {
+    labels.removeIf([&](const PlotLabel &label) { return label.rect.adjusted(-2, 0, 2, 0).intersects(readOut); });
+    return labels;
+}
+
 // ---- Painting
 
 // Straight lines a whole number of device pixels wide, on whole device pixels,
@@ -1437,6 +1443,8 @@ PlotReadOut placeReadOut(const QSizeF &size, const PlotScene &scene, const Readi
                 if (!best.isNull())
                     return {best, corner};
             }
+            // In a tall font, or with the numbers at their closest, there may be no
+            // such gap. Then clearOf() leaves out the ones in the way.
             return {boxAt(corners.front()), corners.front()};
         }
     }
@@ -1478,20 +1486,16 @@ PlotReadOut placeReadOut(const QSizeF &size, const PlotScene &scene, const Readi
     return {boxAt(corner), corner};
 }
 
-void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, const QFontMetricsF &metrics) {
+void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, const Reading &reading, const QRectF &box,
+                const DigitCells &cells, const QFontMetricsF &metrics) {
     const PlotStyle &style = scene.style;
-    const DigitCells cells(metrics, scene.locale);
-    const std::optional<Reading> reading = readTrace(size, scene, cells);
-    if (!reading)
-        return;
-    if (reading->visible) {
+    if (reading.visible) {
         painter.setPen(QPen(style.background, 2));
-        painter.setBrush(reading->color);
-        painter.drawEllipse(reading->point, 6, 6);
+        painter.setBrush(reading.color);
+        painter.drawEllipse(reading.point, 6, 6);
     }
 
-    const QRectF box = placeReadOut(size, scene, *reading, metrics).box;
-    const double scale = numberScale(size, *reading, metrics);
+    const double scale = numberScale(size, reading, metrics);
     painter.setPen(QPen(blend(style.background, style.foreground, .3), 1));
     painter.setBrush(blend(style.background, style.foreground, .08));
     const double radius = std::clamp(style.radius, 0, 4);
@@ -1503,12 +1507,12 @@ void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, c
     // The function's color, as in the list. It is y that is the function's.
     const double top = box.top() + readOutPadding / 2, left = box.left() + readOutPadding;
     painter.setPen(Qt::NoPen);
-    painter.setBrush(reading->color);
+    painter.setBrush(reading.color);
     painter.drawEllipse(QRectF(left, box.center().y() - readOutDot / 2, readOutDot, readOutDot));
 
     const double letters = left + readOutDot + readOutGap, numbers = letters + letterWidth(metrics) + readOutGap;
     double baseline = top + metrics.ascent();
-    for (const auto &[letter, number] : {std::pair(QStringLiteral("x"), reading->x), std::pair(QStringLiteral("y"), reading->y)}) {
+    for (const auto &[letter, number] : {std::pair(QStringLiteral("x"), reading.x), std::pair(QStringLiteral("y"), reading.y)}) {
         painter.setPen(style.label());
         painter.drawText(QPointF(letters, baseline), letter);
         painter.setPen(style.foreground);
@@ -1516,7 +1520,7 @@ void paintTrace(QPainter &painter, const QSizeF &size, const PlotScene &scene, c
         // than was allowed for. It is made to fit rather than cut off.
         painter.save();
         painter.translate(numbers, baseline);
-        painter.scale(scale * std::min(1., reading->numbers / cells.width(number)), scale);
+        painter.scale(scale * std::min(1., reading.numbers / cells.width(number)), scale);
         cells.paint(painter, {}, number);
         painter.restore();
         baseline += metrics.height();
@@ -1711,7 +1715,8 @@ QString plotCoordinate(double value, double unitsPerPixel, const QLocale &locale
 
 QList<PlotLabel> plotAxisLabels(const QSizeF &size, const PlotScene &scene) {
     const QFontMetricsF metrics(scene.style.font);
-    return layOutLabels(size, scene, axesFor(size, scene, metrics), metrics);
+    const std::optional<PlotReadOut> readOut = plotReadOut(size, scene);
+    return clearOf(readOut ? readOut->box : QRectF(), layOutLabels(size, scene, axesFor(size, scene, metrics), metrics));
 }
 
 std::optional<PlotReadOut> plotReadOut(const QSizeF &size, const PlotScene &scene) {
@@ -1762,9 +1767,13 @@ void paintPlot(QPainter &painter, const QSizeF &size, const PlotScene &scene) {
     if (origin.y() >= 0 && origin.y() <= size.height())
         lines.horizontal(origin.y(), style.axis());
 
+    const DigitCells cells(metrics, scene.locale);
+    const std::optional<Reading> reading = scene.trace ? readTrace(size, scene, cells) : std::nullopt;
+    const QRectF box = reading ? placeReadOut(size, scene, *reading, metrics).box : QRectF();
+
     // The background goes behind each number so no grid line strikes it out,
     // but under the curves; the number itself goes over them.
-    const QList<PlotLabel> labels = layOutLabels(size, scene, axes, metrics);
+    const QList<PlotLabel> labels = clearOf(box, layOutLabels(size, scene, axes, metrics));
     for (const PlotLabel &label : labels)
         painter.fillRect(label.rect.adjusted(-2, 0, 2, 0), style.background);
 
@@ -1784,8 +1793,8 @@ void paintPlot(QPainter &painter, const QSizeF &size, const PlotScene &scene) {
     painter.setPen(style.label());
     for (const PlotLabel &label : labels)
         paintText(painter, label.rect, label.text, metrics);
-    if (scene.trace)
-        paintTrace(painter, size, scene, metrics);
+    if (reading)
+        paintTrace(painter, size, scene, *reading, box, cells, metrics);
     painter.restore();
 }
 

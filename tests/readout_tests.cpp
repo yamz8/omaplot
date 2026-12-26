@@ -160,7 +160,7 @@ private slots:
     }
 
     void neverMeetsTheNumbersOfAnAxis() {
-        int checked = 0, gaps = 0;
+        int checked = 0, gaps = 0, leftOut = 0;
         const auto check = [&](PlotScene &scene, const QSizeF &size) {
             const auto readOut = plotReadOut(size, scene);
             if (!readOut)
@@ -170,13 +170,19 @@ private slots:
             gaps += !isIn(readOut->box, readOut->corner, size);
             if (!QRectF(QPointF(), size).contains(readOut->box))
                 return false;
-            for (const PlotLabel &label : plotAxisLabels(size, scene))
-                if (label.rect.intersects(readOut->box)) {
-                    qWarning() << size << scene.view.xMin << scene.view.xMax << scene.view.yMin << scene.view.yMax << label.text << label.rect
-                               << readOut->box;
-                    return false;
-                }
-            return true;
+            const auto meets = [&](const PlotLabel &label) { return label.rect.intersects(readOut->box); };
+            PlotScene plain = scene;
+            plain.trace.reset();
+            const QList<PlotLabel> all = plotAxisLabels(size, plain);
+            if (std::none_of(all.begin(), all.end(), meets))
+                return true;
+            // Then it is left out, and in a wide graph there is always another way.
+            ++leftOut;
+            const QList<PlotLabel> shown = plotAxisLabels(size, scene);
+            if (std::none_of(shown.begin(), shown.end(), meets) && size.width() < 330)
+                return true;
+            qWarning() << size << scene.view.xMin << scene.view.xMax << scene.view.yMin << scene.view.yMax << readOut->box;
+            return false;
         };
         for (const QSizeF &size : kSizes) {
             for (const Function &function : {Function([](double x) { return std::sin(x) * 3; }), Function([](double x) { return std::exp(x); })}) {
@@ -202,6 +208,37 @@ private slots:
         QVERIFY(checked > 20000);
         // Out of its corner only where there is no other way.
         QVERIFY(gaps < checked / 100);
+        // And over a number only where there is no gap either.
+        QVERIFY(leftOut < checked / 1000);
+    }
+
+    void leavesNoNumberHalfCovered() {
+        // The numbers of the y axis are as close as they get and too long to go
+        // beside, all the way down, and too large for the box to go between two.
+        const QSizeF size(311, 676);
+        PlotScene scene = sceneOf([](double) { return 1000010.; }, size, -5);
+        scene.style.font.setPixelSize(24);
+        scene.view = {-14, 6, 1e6, 1e6 + 676 / 32.};
+        PlotScene plain = scene;
+        plain.trace.reset();
+        const QRectF box = plotReadOut(size, scene)->box;
+        const QImage image = renderPlot(size.toSize(), scene);
+        const QList<PlotLabel> shown = plotAxisLabels(size, scene);
+        int covered = 0;
+        for (const PlotLabel &label : plotAxisLabels(size, plain)) {
+            const bool isShown = std::any_of(shown.begin(), shown.end(), [&](const PlotLabel &other) { return other.rect == label.rect; });
+            const bool meets = label.rect.adjusted(-2, 0, 2, 0).intersects(box);
+            QCOMPARE(isShown, !meets);
+            covered += meets;
+            // What is left of it beside the box is only the grid.
+            int ink = 0;
+            const QRect area = label.rect.toAlignedRect();
+            for (int y = area.top(); y <= area.bottom(); ++y)
+                for (int x = area.left(); x <= area.right(); ++x)
+                    ink += !box.adjusted(-1, -1, 1, 1).contains(QPointF(x, y)) && image.pixelColor(x, y).lightness() > 100;
+            QCOMPARE(ink > 0, isShown);
+        }
+        QVERIFY(covered > 0);
     }
 
     // Along the limit where an axis gets in the way, a pixel to and fro moves

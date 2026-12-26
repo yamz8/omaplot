@@ -151,7 +151,8 @@ struct PlotLabel {
     QRectF rect;
 };
 
-// The numbers beside the axes, where paintPlot() puts them.
+// The numbers beside the axes, where paintPlot() puts them. In a narrow graph the
+// read-out can have nowhere to go but over one, which is then left out.
 QList<PlotLabel> plotAxisLabels(const QSizeF &size, const PlotScene &scene);
 
 // The box in a corner of the graph with the numbers at the trace, where
