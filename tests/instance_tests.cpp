@@ -36,6 +36,8 @@ private slots:
             qunsetenv(name);
         qputenv("QT_QPA_PLATFORM", "offscreen");
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
+        // Qt has something to say about a locale without UTF-8, as a build may have.
+        qputenv("LC_ALL", "C.UTF-8");
         qputenv("HOME", path("home").toUtf8());
         qputenv("XDG_CONFIG_HOME", path("home/.config").toUtf8());
         qputenv("XDG_DATA_HOME", path("home/.local/share").toUtf8());

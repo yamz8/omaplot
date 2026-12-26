@@ -76,6 +76,8 @@ private slots:
             m_environment.remove(name);
         // Qt's messages go to the journal where there is one, unless told.
         m_environment.insert("QT_FORCE_STDERR_LOGGING", "1");
+        // Qt has something to say about a locale without UTF-8, as a build may have.
+        m_environment.insert("LC_ALL", "C.UTF-8");
         m_environment.insert("HOME", path("home"));
         m_environment.insert("XDG_CONFIG_HOME", path("home/.config"));
         m_environment.insert("XDG_DATA_HOME", path("home/.local/share"));
