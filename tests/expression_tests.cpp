@@ -1,12 +1,12 @@
 #include "expression.h"
 #include "translator.h"
 
-#include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <atomic>
 #include <cmath>
+#include <ctime>
 #include <functional>
 #include <limits>
 #include <thread>
@@ -467,14 +467,14 @@ private slots:
         // Around 20 ms on a desktop; the limit only catches something like
         // parsing or allocating for every point, even on a busy CI machine.
         const Expression expression = Expression::parse("sin(x)^2 + x/3");
-        QElapsedTimer timer;
-        timer.start();
+        // The processor's time, which stands still while other programs run.
+        const std::clock_t start = std::clock();
         double total = 0;
         for (int i = 0; i < 1000000; ++i)
             total += expression.evaluate(i * 1e-5);
-        const qint64 elapsed = timer.elapsed();
+        const double elapsed = 1000. * (std::clock() - start) / CLOCKS_PER_SEC;
         QVERIFY(std::isfinite(total));
-        qInfo("A million evaluations took %lld ms", static_cast<long long>(elapsed));
+        qInfo("A million evaluations took %.0f ms", elapsed);
         QVERIFY2(elapsed < 800, qPrintable(QString("took %1 ms").arg(elapsed)));
     }
 

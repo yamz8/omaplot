@@ -1,5 +1,4 @@
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QPainter>
 #include <QSvgRenderer>
@@ -7,6 +6,7 @@
 #include <QXmlStreamReader>
 #include <QtTest>
 #include <cmath>
+#include <ctime>
 #include <limits>
 
 #include "plot.h"
@@ -32,6 +32,13 @@ PlotScene sceneOf(const QList<Function> &functions, const QSizeF &size = canvas,
 
 QList<QPolygonF> sampled(const Function &function, const PlotView &view = PlotView::initial(canvas)) {
     return sampleCurve(function, view, canvas);
+}
+
+// The milliseconds of a processor this process has used. Unlike a clock it stands
+// still while other programs have their turn, so that a busy machine is not taken
+// for slow painting.
+double processorTime() {
+    return 1000. * std::clock() / CLOCKS_PER_SEC;
 }
 
 // The tallest single stroke that crosses the middle of the view.
@@ -725,10 +732,9 @@ void PlotTests::paintsQuickly() {
         double best = 1e9;
         for (int i = 0; i < 10; ++i) {
             QPainter painter(&image);
-            QElapsedTimer timer;
-            timer.start();
+            const double start = processorTime();
             paintPlot(painter, size, scene);
-            best = std::min(best, timer.nsecsElapsed() / 1e6);
+            best = std::min(best, processorTime() - start);
         }
         qInfo("%s: %.1f ms", name, best);
         return best;
@@ -741,10 +747,9 @@ void PlotTests::paintsQuickly() {
     auto measureSampling = [&](const char *name, const Function &function) {
         double best = 1e9;
         for (int i = 0; i < 10; ++i) {
-            QElapsedTimer timer;
-            timer.start();
+            const double start = processorTime();
             sampleCurve(function, PlotView::initial(size), size);
-            best = std::min(best, timer.nsecsElapsed() / 1e6);
+            best = std::min(best, processorTime() - start);
         }
         qInfo("sampling %s: %.2f ms", name, best);
         return best;
@@ -771,19 +776,15 @@ void PlotTests::paintsManyBranchesQuickly() {
     // Hundreds of strokes from the bottom of the view to the top. Each frame
     // took 75 to 230 ms on a quiet two-core laptop, and takes 20 to 25 now. It
     // is held up against a band that fills the same pixels with plain
-    // rectangles, so that a slow or busy machine is slow at both.
+    // rectangles, so that a slow or busy machine is slow at both. What took 4 to
+    // 16 times as long as the band takes less than twice as long.
     const QSize size(1600, 1000);
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
     auto frame = [&](const PlotScene &scene) {
-        QImage image(size, QImage::Format_ARGB32_Premultiplied);
-        double best = 1e9;
-        for (int i = 0; i < 10; ++i) {
-            QPainter painter(&image);
-            QElapsedTimer timer;
-            timer.start();
-            paintPlot(painter, size, scene);
-            best = std::min(best, timer.nsecsElapsed() / 1e6);
-        }
-        return best;
+        QPainter painter(&image);
+        const double start = processorTime();
+        paintPlot(painter, size, scene);
+        return processorTime() - start;
     };
     PlotScene zoomedOut = sceneOf({[](double x) { return std::tan(x); }}, size);
     zoomedOut.view = {-1000, 1000, -625, 625};
@@ -795,10 +796,15 @@ void PlotTests::paintsManyBranchesQuickly() {
     for (auto [name, scene] : scenes) {
         for (const bool selected : {false, true}) {
             scene.curves.first().selected = selected;
-            const double band = frame(sceneOf({[](double x) { return 9 * std::sin(1000 * x); }}, size));
-            const double time = frame(scene);
+            const PlotScene filled = sceneOf({[](double x) { return 9 * std::sin(1000 * x); }}, size);
+            // In turns, so that what slows the machine down for a while slows both.
+            double band = 1e9, time = 1e9;
+            for (int i = 0; i < 10; ++i) {
+                band = std::min(band, frame(filled));
+                time = std::min(time, frame(scene));
+            }
             qInfo("%s%s: %.1f ms, a band %.1f ms", name, selected ? ", selected" : "", time, band);
-            QVERIFY2(time < std::max(40., 3.5 * band), name);
+            QVERIFY2(time < 3 * band, name);
         }
     }
 }
