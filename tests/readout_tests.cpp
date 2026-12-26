@@ -391,13 +391,20 @@ private slots:
         open({"sin(x)"}, {640, 460});
         QTest::mouseMove(m_window, plot()->mapToScene({100, 200}).toPoint());
         QVERIFY(plot()->scene().trace);
+        const auto draw = [&] {
+            PlotScene plain = plot()->scene();
+            plain.trace.reset();
+            return renderPlot(plot()->size().toSize(), plain, m_window->effectiveDevicePixelRatio());
+        };
+        // When Qt makes its picture of a glyph, by where in a pixel the glyph is, the
+        // outlines it gives after that are up to 1/64 pixel off. The first drawing
+        // makes all there are to make, and the window draws none in between.
+        draw();
+        const QImage expected = draw();
         m_backend->exportImage();
         const QString path = m_dir->filePath("graph.png");
         emit m_picker.exportSelected(QUrl::fromLocalFile(path));
         QTRY_VERIFY(QFile::exists(path));
-        PlotScene plain = plot()->scene();
-        plain.trace.reset();
-        const QImage expected = renderPlot(plot()->size().toSize(), plain, m_window->effectiveDevicePixelRatio());
         QCOMPARE(QImage(path).convertToFormat(QImage::Format_RGB32), expected.convertToFormat(QImage::Format_RGB32));
     }
 
