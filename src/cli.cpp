@@ -347,6 +347,8 @@ int render(const Arguments &arguments) {
     const QSizeF scaled = format == "svg" ? QSizeF(size) : QSizeF(size) * *scale;
     if (scaled.width() > maximumSide || scaled.height() > maximumSide)
         return fail(QString("--size times --scale can be at most %1 pixels a side.").arg(maximumSide));
+    if (format == "png" && scaled.width() * scaled.height() > maximumPixels)
+        return fail(QString("--size times --scale can be at most %1 million pixels in all.").arg(int(maximumPixels / 1e6)));
 
     PlotScene scene;
     const QList<QPair<QString, double *>> edges{{"x-min", &scene.view.xMin}, {"x-max", &scene.view.xMax},

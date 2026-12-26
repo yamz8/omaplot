@@ -101,6 +101,10 @@ struct PlotScene {
 
 void paintPlot(QPainter &painter, const QSizeF &size, const PlotScene &scene);
 
+// A gigabyte of them. The system hands out more memory than it has, and then
+// ends some program to make good on it, so asking and seeing is no test.
+constexpr double maximumPixels = 1 << 28;
+
 // The image is size * scale pixels, with scale as its device pixel ratio.
 // Null when the size is empty or too large to allocate.
 QImage renderPlot(const QSize &size, const PlotScene &scene, qreal scale = 1);

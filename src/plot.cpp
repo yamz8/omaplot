@@ -1793,6 +1793,8 @@ QImage renderPlot(const QSize &size, const PlotScene &scene, qreal scale) {
     const QSizeF pixels = QSizeF(size) * scale;
     if (pixels.width() > 32767 || pixels.height() > 32767) // as far as QPainter reaches
         return {};
+    if (pixels.width() * pixels.height() > maximumPixels)
+        return {};
     QImage image(pixels.toSize().expandedTo({1, 1}), QImage::Format_ARGB32_Premultiplied);
     if (image.isNull())
         return {};
