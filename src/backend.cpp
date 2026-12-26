@@ -82,6 +82,11 @@ Backend::Backend(Theme *theme, FilePicker *picker, const QString &sessionPath, Q
     m_saveDelay.setSingleShot(true);
     m_saveDelay.setInterval(400);
     connect(&m_saveDelay, &QTimer::timeout, this, &Backend::flush);
+    // A file that load() set aside leaves nothing in its place. What could be
+    // read goes there without waiting for a change, since a window that is ended
+    // by force before the first one saves nothing as it goes.
+    if (m_dirty)
+        m_saveDelay.start();
 }
 
 Backend::~Backend() {

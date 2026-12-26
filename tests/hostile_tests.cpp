@@ -345,6 +345,18 @@ private slots:
         QTEST(Backend(m_theme.get(), &picker, path).functions()->count(), "left");
     }
 
+    // What could be read is back in the file's place without a change to wait
+    // for: a window that is ended by force before the first one saves nothing.
+    void whatCouldBeReadIsSavedAtOnce() {
+        const QString path = m_dir->filePath("session.json");
+        QVERIFY(write(path, "{\"version\": 1, \"functions\": [{\"text\": \"x\"}, \"x^2\"]}"));
+        NoFilePicker picker;
+        Backend backend(m_theme.get(), &picker, path);
+        QVERIFY(QFile::exists(path + ".bad"));
+        QTRY_VERIFY(QFile::exists(path));
+        QCOMPARE(QJsonDocument::fromJson(read(path)).object()["functions"].toArray().size(), 1);
+    }
+
     void aHugeSessionOpens() {
         const QString path = m_dir->filePath("session.json");
         NoFilePicker picker;
