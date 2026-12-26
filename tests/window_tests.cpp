@@ -1176,6 +1176,27 @@ private slots:
         QVERIFY(typing());
     }
 
+    void aMessageFitsANarrowWindow() {
+        open({"x"});
+        emit m_picker->failed("The file chooser that was asked is not available on this desktop");
+        auto *notice = item("notice");
+        const auto inside = [&] {
+            const QRectF at = notice->mapRectToScene(QRectF({}, notice->size()));
+            return notice->isVisible() && QRectF(0, 0, 420, 520).contains(at) && at.height() < 200;
+        };
+        // As a tiling compositor does, whatever the window asks for.
+        m_window->setMinimumSize({1, 1});
+        m_window->resize(420, 520);
+        QTRY_VERIFY(inside());
+        look("narrow-message");
+        QVERIFY(write(m_dir->filePath("language"), "ar\n"));
+        QTRY_VERIFY(item("sidebar")->mapToScene({}).x() > 0);
+        QTRY_VERIFY(inside());
+        look("narrow-message-ar");
+        click(item("dismiss"));
+        QVERIFY(!notice->isVisible());
+    }
+
     void followsTheLanguage() {
         open({"x", "foo(x)"});
         auto *error = items("error").at(1);

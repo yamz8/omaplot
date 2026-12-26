@@ -421,10 +421,14 @@ ApplicationWindow {
                 }
                 Notice {
                     objectName: "notice"
+                    // A tiled window can be narrower than its minimum, and leave a
+                    // graph too narrow for words. There it reaches over the list
+                    // instead of growing out of the top of the window.
                     anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.horizontalCenterOffset: -Math.max(0, width + 32 - parent.width) / 2
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 16
-                    maximumWidth: Math.min(560, parent.width - 32)
+                    maximumWidth: Math.min(560, Math.max(260, parent.width - 32))
                 }
             }
         }
