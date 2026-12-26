@@ -28,7 +28,7 @@ int lines(const QString &path) {
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
     write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
-                       + "/response.json'\n");
+                       + "/response.json'\necho >> '" + directory.toUtf8() + "/answers'\n");
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;
 }
@@ -223,7 +223,8 @@ private slots:
         Theme theme(dir.path(), nullptr, command, events.fullServerName());
         QTRY_VERIFY(events.hasPendingConnections());
         QLocalSocket *hyprland = events.nextPendingConnection();
-        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        // Both answered, or the second would see the change below too early.
+        QTRY_COMPARE(lines(hypr.filePath("answers")), 2);
         QTRY_COMPARE(theme.radius(), 4);
 
         QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
@@ -256,7 +257,7 @@ private slots:
         QCOMPARE(theme.radius(), 4);
         QTRY_VERIFY(events.hasPendingConnections());
         QLocalSocket *hyprland = events.nextPendingConnection();
-        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        QTRY_COMPARE(lines(hypr.filePath("answers")), 2);
 
         // `omarchy toggle animations` ends in a reload, which this follows live.
         const auto reload = [&] {
@@ -273,7 +274,7 @@ private slots:
         // No answer is no news.
         QVERIFY(answer("no such option"));
         reload();
-        QTRY_COMPARE(lines(hypr.filePath("calls")), 5);
+        QTRY_COMPARE(lines(hypr.filePath("answers")), 5);
         QTest::qWait(100);
         QVERIFY(!theme.animations());
         QCOMPARE(theme.radius(), 4);
@@ -289,7 +290,7 @@ private slots:
         QVERIFY(write(hypr.filePath("response.json"), "{\"int\":8}"));
         QLocalServer events;
         QVERIFY(events.listen(hypr.filePath("events.sock")));
-        QTRY_VERIFY_WITH_TIMEOUT(events.hasPendingConnections(), 5000);
+        QTRY_VERIFY(events.hasPendingConnections());
         QTRY_COMPARE(theme.radius(), 8);
     }
 
