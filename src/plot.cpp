@@ -1334,6 +1334,8 @@ std::optional<Reading> readTrace(const QSizeF &size, const PlotScene &scene, con
     // as e^x is far to the left, hardly notices the step.
     const double xPixel = (view.xMax - view.xMin) / size.width();
     const double yPixel = (view.yMax - view.yMin) / size.height();
+    if (!(xPixel > 0) || !(yPixel > 0) || std::isinf(xPixel) || std::isinf(yPixel))
+        return {}; // no scale to round a number to
     const double dust = std::max(xPixel * 1e-9, std::abs(trace.x) * 1e-15);
     const auto isDust = [&] {
         if (std::abs(y) >= yPixel)
