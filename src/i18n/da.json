@@ -67,6 +67,7 @@
   "Such as %1": "Fx %1",
   "The XDG desktop portal file chooser is not available.": "XDG-skrivebordsportalens filvælger er ikke tilgængelig.",
   "The portal file picker failed: %1": "Portalens filvælger fejlede: %1",
+  "Too long to graph": "For lang til at tegne",
   "Too many levels of nesting": "For mange niveauer inden i hinanden",
   "Type": "Skriv",
   "Type a function to graph it": "Skriv en funktion for at tegne den",

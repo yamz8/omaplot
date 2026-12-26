@@ -69,6 +69,7 @@ private:
         ValueCount,
         TooFewValues,
         TooDeep,
+        TooLong,
     };
     struct Program;
     class Parser;

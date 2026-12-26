@@ -382,8 +382,8 @@ private slots:
     }
 
     void survivesAnything() {
-        // Deep nesting is turned down rather than overflowing either stack,
-        // while length alone is no trouble.
+        // Deep nesting is turned down rather than overflowing either stack, and
+        // what would take too long to draw rather than freezing the graph.
         const int many = 100000;
         for (const QString &text :
              {QString(many, '('), QString(many, '|'), QString("2^").repeated(many) + "x", QString("sin ").repeated(many) + "x",
@@ -395,9 +395,14 @@ private slots:
         }
         CHECK_VALUES({{(QByteArray(100, '(') + "x" + QByteArray(100, ')')).constData(), 3, 3},
                       {(QByteArray(many, '-') + "x").constData(), 3, 3},
-                      {("0" + QByteArray("+x").repeated(many)).constData(), 1, double(many)},
-                      {QByteArray(many, 'x').constData(), 1, 1},
-                      {("max(0" + QByteArray(",x").repeated(many) + ")").constData(), 3, 3}});
+                      {("0" + QByteArray("+x").repeated(900)).constData(), 1, 900},
+                      {QByteArray(900, 'x').constData(), 1, 1},
+                      {("max(0" + QByteArray(",x").repeated(900) + ")").constData(), 3, 3}});
+        for (const QString &text : {"0" + QString("+x").repeated(many), QString(many, 'x'), "max(0" + QString(",x").repeated(many) + ")"}) {
+            const Expression expression = Expression::parse(text);
+            QCOMPARE(expression.errorText(), QString("Too long to graph"));
+            QCOMPARE(expression.errorLength(), 1);
+        }
     }
 
     void survivesRandomInput() {

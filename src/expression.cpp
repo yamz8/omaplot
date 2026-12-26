@@ -16,6 +16,9 @@ constexpr double kE = 2.71828182845904523536;
 // parser recurses, so both have a limit. No formula a person writes comes near.
 constexpr int kMaxStack = 128;
 constexpr int kMaxNesting = 200;
+// The graph runs the program for thousands of points in every frame, so a pasted
+// file that happens to parse would freeze the window. This is a few hundred terms.
+constexpr int kMaxInstructions = 2000;
 
 enum class Op : unsigned char {
     Constant, Variable,
@@ -519,6 +522,8 @@ private:
     bool push(Op op, double value, const Token &token) {
         if (++m_depth > kMaxStack)
             return fail(Error::TooDeep, token);
+        if (int(m_program->code.size()) >= kMaxInstructions)
+            return fail(Error::TooLong, token);
         m_program->code.push_back({op, value});
         return true;
     }
@@ -890,6 +895,8 @@ QString Expression::errorText() const {
         return tr("%1 needs at least %Ln values", nullptr, m_errorCount).arg(m_errorSubject);
     case Error::TooDeep:
         return tr("Too many levels of nesting");
+    case Error::TooLong:
+        return tr("Too long to graph");
     }
     return {};
 }
