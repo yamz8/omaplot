@@ -511,9 +511,13 @@ int runCli(const QStringList &arguments) {
     }
     if (!parsed.error.isEmpty())
         return fail(parsed.error + QString("\nomaplot help %1 lists its options.").arg(name));
-    return name == "check"  ? check(parsed)
-         : name == "eval"   ? eval(parsed)
-         : name == "render" ? render(parsed)
-         : name == "skill"  ? skill(parsed)
-                            : help(parsed);
+    const int code = name == "check"  ? check(parsed)
+                   : name == "eval"   ? eval(parsed)
+                   : name == "render" ? render(parsed)
+                   : name == "skill"  ? skill(parsed)
+                                      : help(parsed);
+    // On a full disk the output is cut short, which its reader can't tell.
+    if (fflush(stdout) != 0 || ferror(stdout))
+        return fail("Could not write the output.");
+    return code;
 }
