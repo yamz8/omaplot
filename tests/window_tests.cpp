@@ -716,7 +716,7 @@ private slots:
         QVERIFY(!error->isVisible());
         QTRY_VERIFY(error->isVisible());
         QCOMPARE(error->property("text").toString(), m_backend->functions()->functions().first().expression.errorText());
-        QCOMPARE(error->property("color").value<QColor>(), m_theme->colors().value("red").value<QColor>());
+        QCOMPARE(error->property("color").value<QColor>(), m_theme->errorText());
         look("typing-error");
         // Fixed, it goes at once.
         QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);

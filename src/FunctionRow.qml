@@ -231,7 +231,7 @@ Item {
             horizontalAlignment: Text.AlignLeft
             wrapMode: Text.Wrap
             font.pixelSize: 13
-            color: theme.colors.red
+            color: theme.errorText
         }
         // Never with an error, since what can't be read is not looked for. In the
         // color of a hint: there is nothing wrong with the function.

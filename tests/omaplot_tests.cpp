@@ -191,6 +191,25 @@ private slots:
         QVERIFY(theme.light());
     }
 
+    void errorsCanBeReadInEveryTheme() {
+        const auto errorText = [](const QByteArray &colors) {
+            QTemporaryDir dir;
+            QDir(dir.path()).mkpath("theme");
+            write(dir.path() + "/theme/colors.toml", colors);
+            return Theme(dir.path()).errorText();
+        };
+        // A red that can be read stays as it is.
+        QCOMPARE(errorText("background = \"#eff1f5\"\nforeground = \"#4c4f69\"\nselection = \"#ccd0da\"\nred = \"#d20f39\"\n"),
+                 QColor("#d20f39"));
+        // One that is nearly the selection's own color is made lighter.
+        const QColor lighter = errorText("background = \"#101315\"\nforeground = \"#cacccc\"\nselection = \"#343d41\"\nred = \"#565d60\"\n");
+        QVERIFY2(lighter.lightness() > QColor("#565d60").lightness() + 30, qPrintable(lighter.name()));
+        QVERIFY2(lighter.lightness() < QColor("#cacccc").lightness(), qPrintable(lighter.name()));
+        // Nothing helps where even the foreground can't be read.
+        QCOMPARE(errorText("background = \"#808080\"\nforeground = \"#888888\"\nselection = \"#808080\"\nred = \"#818181\"\n"),
+                 QColor("#888888"));
+    }
+
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
         // The fake Hyprland lives outside the theme directory, whose changes
         // the Theme also follows.

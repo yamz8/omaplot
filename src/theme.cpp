@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -39,6 +40,12 @@ const QList<QStringList> &aliases() {
 double luminance(const QColor &c) {
     auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
     return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
+}
+
+// WCAG contrast ratio, from 1 to 21.
+double contrast(const QColor &a, const QColor &b) {
+    const double x = luminance(a), y = luminance(b);
+    return (std::max(x, y) + .05) / (std::min(x, y) + .05);
 }
 
 } // namespace
@@ -200,6 +207,21 @@ QVariantMap Theme::colors() const {
 // Black or white, whichever reads on the accent (WCAG relative luminance).
 QColor Theme::accentForeground() const {
     return luminance(accent()) > .179 ? QColor("black") : QColor("white");
+}
+
+// The theme's red, for words in a row that may be selected. Some themes have one
+// so dark that it can't be read there, so it is taken toward the foreground just
+// as far as it needs to go. A brighter red would not do, because in a theme of
+// one color it isn't red to begin with.
+QColor Theme::errorText() const {
+    const QColor red = color("red"), text = foreground();
+    for (int percent = 0; percent < 100; percent += 5) {
+        const auto mix = [percent](int from, int to) { return from + (to - from) * percent / 100; };
+        const QColor mixed(mix(red.red(), text.red()), mix(red.green(), text.green()), mix(red.blue(), text.blue()));
+        if (std::min(contrast(mixed, background()), contrast(mixed, color("selection"))) >= 3)
+            return mixed;
+    }
+    return text;
 }
 
 void Theme::reload() {
