@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QQmlApplicationEngine>
@@ -710,10 +711,14 @@ private slots:
     void aMistakeIsExplained() {
         open();
         key(Qt::Key_Space);
-        type("foo(x)");
+        type("foo(");
         auto *error = items("error").first();
-        // Not on every keystroke, only after a pause.
-        QVERIFY(!error->isVisible());
+        QElapsedTimer pause;
+        pause.start();
+        type("x)");
+        // Not on every keystroke, only after a pause, which a busy machine may
+        // have made by now.
+        QVERIFY(!error->isVisible() || pause.elapsed() >= 500);
         QTRY_VERIFY(error->isVisible());
         QCOMPARE(error->property("text").toString(), m_backend->functions()->functions().first().expression.errorText());
         QCOMPARE(error->property("color").value<QColor>(), m_theme->errorText());

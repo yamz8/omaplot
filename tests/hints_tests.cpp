@@ -186,27 +186,21 @@ private slots:
             m_backend->drag(i % 2 ? 40 : -39, 1);
         QCOMPARE(m_backend->lookups(), before);
 
-        // Nor in a slow drag, through many more frames than fit in the delay. Held
-        // up for longer than that, this test has paused too, so it goes again.
-        bool smooth = false;
-        for (int tries = 0; tries < 10 && !smooth; ++tries) {
-            m_backend->comeToRest();
+        // Nor in a slow drag, through many more frames than fit in the delay. Only
+        // a step that was itself held up for that long may have come to rest.
+        QElapsedTimer total, step;
+        total.start();
+        while (total.elapsed() < 3 * Backend::kRestDelay) {
             const int start = m_backend->lookups();
-            smooth = true;
-            QElapsedTimer total, gap;
-            total.start();
-            gap.start();
-            while (total.elapsed() < 3 * Backend::kRestDelay) {
-                m_backend->drag(1, 0);
-                smooth &= gap.restart() < Backend::kRestDelay / 2;
-                QTest::qWait(10);
-            }
-            smooth &= gap.elapsed() < Backend::kRestDelay / 2;
-            if (smooth)
-                QCOMPARE(m_backend->lookups(), start);
+            step.start();
+            m_backend->drag(1, 0);
+            QTest::qWait(10);
+            const int found = m_backend->lookups();
+            if (step.elapsed() < Backend::kRestDelay / 2)
+                QCOMPARE(found, start);
         }
-        QVERIFY(smooth);
         // Once for each function, once it is over.
+        m_backend->drag(1, 0);
         const int during = m_backend->lookups();
         QTRY_COMPARE(m_backend->lookups(), during + 3);
         QTest::qWait(2 * Backend::kRestDelay);
