@@ -86,12 +86,16 @@ PlotStyle builtIn(const QHash<QString, QColor> &colors) {
 
 // ---- The visible range
 
-bool drawable(double min, double max) {
+// A resize changes the spans but not the scale, so it may take them past their
+// limits, by no more than one window is larger than another: the leeway.
+constexpr double resizeLeeway = 100;
+
+bool drawable(double min, double max, double leeway = 1) {
     const double span = max - min, reach = std::max(std::abs(min), std::abs(max));
     // Rounding may leave a span at the limit a hair past it. The reach keeps
     // a few hundred representable numbers inside each pixel.
-    return std::isfinite(min) && std::isfinite(max) && span >= PlotView::minimumSpan * (1 - 1e-6)
-        && span <= PlotView::maximumSpan * (1 + 1e-6) && reach <= 1e12 && reach * 1e-11 <= span;
+    return std::isfinite(min) && std::isfinite(max) && span * leeway >= PlotView::minimumSpan * (1 - 1e-6)
+        && span <= PlotView::maximumSpan * (1 + 1e-6) * leeway && reach <= 1e12 && reach * 1e-11 <= span * leeway;
 }
 
 // ---- Sampling
@@ -1573,6 +1577,8 @@ PlotView PlotView::initial(const QSizeF &size) {
 
 bool PlotView::isValid() const { return drawable(xMin, xMax) && drawable(yMin, yMax); }
 
+bool PlotView::isWithinResize() const { return drawable(xMin, xMax, resizeLeeway) && drawable(yMin, yMax, resizeLeeway); }
+
 QPointF PlotView::toPixel(const QPointF &value, const QSizeF &size) const {
     return {(value.x() - xMin) / (xMax - xMin) * size.width(), (yMax - value.y()) / (yMax - yMin) * size.height()};
 }
@@ -1634,7 +1640,10 @@ PlotView PlotView::resized(const QSizeF &from, const QSizeF &to) const {
     const double x = (xMin + xMax) / 2, y = (yMin + yMax) / 2;
     const double halfWidth = (xMax - xMin) / 2 * (to.width() / from.width());
     const double halfHeight = (yMax - yMin) / 2 * (to.height() / from.height());
-    return {x - halfWidth, x + halfWidth, y - halfHeight, y + halfHeight};
+    const PlotView view{x - halfWidth, x + halfWidth, y - halfHeight, y + halfHeight};
+    // From a size no window has, such as one in a damaged file, the scale means
+    // nothing, and keeping it could leave a view with no way back.
+    return view.isWithinResize() ? view : *this;
 }
 
 bool PlotView::operator==(const PlotView &other) const {

@@ -439,7 +439,8 @@ void Backend::load() {
     const double none = qQNaN();
     const PlotView view{saved["xMin"].toDouble(none), saved["xMax"].toDouble(none), saved["yMin"].toDouble(none),
                         saved["yMax"].toDouble(none)};
-    if (view.isValid()) {
+    // Not isValid(), or a view saved after a resize at the limit would be lost.
+    if (view.isWithinResize()) {
         m_view = m_baseView = view;
         // The window may open at another size, and keeps the scale if so.
         m_baseSize = QSizeF(saved["width"].toDouble(), saved["height"].toDouble());

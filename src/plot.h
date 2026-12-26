@@ -60,6 +60,8 @@ struct PlotView {
     // Whether a range that came from outside (typed, or on a command line) can
     // be drawn: finite, the right way round, and within the limits above.
     bool isValid() const;
+    // Whether it is one that resizing can make of a valid one.
+    bool isWithinResize() const;
 
     QPointF toPixel(const QPointF &value, const QSizeF &size) const;
     QPointF toValue(const QPointF &pixel, const QSizeF &size) const;
