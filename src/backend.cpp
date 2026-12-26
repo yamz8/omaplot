@@ -430,7 +430,13 @@ void Backend::retranslate() {
 
 void Backend::load() {
     const QJsonObject state = m_session.load();
-    m_functions.fromJson(state["functions"].toArray());
+    const bool whole = m_functions.fromJson(state["functions"].toArray());
+    if (!state.isEmpty() && !(whole && state["functions"].isArray())) {
+        // The next save would leave out what couldn't be read, so the file is kept
+        // for the user to recover it from, and what could be is saved in its place.
+        m_session.reject();
+        m_dirty = true;
+    }
     m_selected = m_functions.count() ? 0 : -1;
     m_exportFolder = state["exportFolder"].toString();
 

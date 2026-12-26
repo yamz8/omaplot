@@ -237,13 +237,15 @@ QJsonArray FunctionList::toJson() const {
     return functions;
 }
 
-void FunctionList::fromJson(const QJsonArray &functions) {
+bool FunctionList::fromJson(const QJsonArray &functions) {
     QList<Function> loaded;
+    bool whole = functions.size() <= kMaxLoaded;
     for (const QJsonValue &value : functions) {
         // No one graphs this many, and each one costs a row and a curve, so a
         // damaged file can't hang the window.
         if (loaded.size() == kMaxLoaded)
             break;
+        whole = whole && value["text"].isString();
         // A row still blank when the app closed is not worth bringing back.
         const Expression expression = Expression::parse(value["text"].toString());
         if (isBlank(expression))
@@ -267,6 +269,7 @@ void FunctionList::fromJson(const QJsonArray &functions) {
     if (countChanges)
         emit countChanged();
     finishAction();
+    return whole;
 }
 
 // The lowest color no function has, or once all are taken, the least used.

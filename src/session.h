@@ -23,6 +23,9 @@ public:
 
     // What was last saved, or an empty object when there is nothing usable.
     QJsonObject load();
+    // For when what load() gave turns out to be damaged after all: keeps the file
+    // beside the next one as well.
+    void reject() { m_inTheWay = !setAside(); }
     // Replaces the file whole or, on failure, leaves it as it was and says why in
     // error, in the system's words rather than the app's language.
     bool save(const QJsonObject &state, QString *error = nullptr);

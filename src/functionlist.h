@@ -116,8 +116,9 @@ public:
 
     QJsonArray toJson() const;
     // Replaces the list and forgets the history. Set colorCount first: a color
-    // outside the palette is replaced. Anything unreadable is skipped.
-    void fromJson(const QJsonArray &functions);
+    // outside the palette is replaced. Anything unreadable is skipped, and then
+    // this returns false.
+    bool fromJson(const QJsonArray &functions);
 
 signals:
     void countChanged();
