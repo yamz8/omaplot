@@ -303,16 +303,17 @@ ApplicationWindow {
                             delegate: FunctionRow {
                                 width: ListView.view.width
                                 selected: index === backend.selected
-                                // Its error is no use below the end of the list.
-                                onHeightChanged: if (selected) Qt.callLater(win.reveal)
-                                // Moving the graph can make the rows above it taller,
-                                // which brings back only what was in view before.
+                                // Its error is no use below the end of the list, and
+                                // moving the graph can make the rows above it taller.
+                                // Either brings back only what was in view before:
+                                // someone reading the other end of the list stays there.
                                 property real lastY: 0
-                                onYChanged: {
+                                function keepInView() {
                                     if (selected && lastY + height > list.contentY && lastY < list.contentY + list.height)
                                         Qt.callLater(win.reveal)
-                                    lastY = y
                                 }
+                                onHeightChanged: keepInView()
+                                onYChanged: { keepInView(); lastY = y }
                                 onChosen: { win.finish(); backend.selected = index }
                                 onEntered: backend.selected = index
                                 onAbandoned: { backend.functions.endEdit(); Qt.callLater(win.sweep) }

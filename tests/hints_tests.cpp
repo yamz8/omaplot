@@ -308,7 +308,7 @@ private slots:
         // All of them do, and those above push it down.
         m_backend->drag(0, 30000);
         QTRY_VERIFY(lines().last()->isVisible());
-        QTest::qWait(50);
+        settle();
         QVERIFY(selectedRowSeen());
         look("small-all");
         m_backend->resetView();
@@ -327,25 +327,33 @@ private slots:
         QTRY_VERIFY(selectedRowSeen());
         m_backend->drag(0, 30000);
         QTRY_VERIFY(lines().first()->isVisible());
-        QTest::qWait(50);
+        settle();
         QVERIFY(!lines().last()->isVisible());
         QVERIFY(selectedRowSeen());
         look("small-above");
     }
 
-    // Someone reading the other end of a long list stays there.
+    // Someone reading the other end of a long list stays there, whether the rows
+    // near them grow or the selected one does.
+    void theOtherEndOfALongListStaysPut_data() {
+        QTest::addColumn<QString>("selected");
+        QTest::newRow("out of view all along") << "x + 30";
+        QTest::newRow("going out of view") << "x";
+    }
     void theOtherEndOfALongListStaysPut() {
+        QFETCH(QString, selected);
         QStringList many;
-        for (int i = 1; i <= 30; ++i)
+        for (int i = 1; i < 30; ++i)
             many << QString("x + %1").arg(i);
-        open(many);
+        open(many << selected);
         QTRY_VERIFY(selectedRowSeen());
         auto *list = items("list").first();
         list->setProperty("contentY", list->property("originY"));
         QVERIFY(!selectedRowSeen());
         m_backend->drag(0, 30000);
         QTRY_VERIFY(lines().first()->isVisible());
-        QTest::qWait(50);
+        QTRY_VERIFY(lines().last()->isVisible());
+        settle();
         QCOMPARE(list->property("contentY").toReal(), list->property("originY").toReal());
     }
 
@@ -397,6 +405,14 @@ private:
     }
     QList<QQuickItem *> lines() const { return items("outOfView"); }
     void key(Qt::Key key) { QTest::keyClick(m_window, key); }
+
+    // Gives rows that have something new to show their new height, as the next
+    // frame would whenever it came, and lets the list answer to that.
+    void settle() const {
+        m_window->grabWindow();
+        QCoreApplication::processEvents();
+        m_window->grabWindow();
+    }
 
     // With the line below it, if it has one.
     bool selectedRowSeen() const {
